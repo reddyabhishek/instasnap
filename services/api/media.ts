@@ -7,17 +7,11 @@ import {S3Client,GetObjectCommand,PutObjectCommand} from '@aws-sdk/client-s3'
 import {check,id,visible} from '../../packages/contracts/core.ts'
 import type {Row} from '../../packages/contracts/core.ts'
 import type {Query} from './db.ts'
-import {sha} from './db.ts'
-export const root=resolve(process.env.MEDIA_DIR||'.data')
-export const block=8388608
+
+import {root,block,pathFor,hashFile,verifyPart} from './storage.ts'
+export {root,block,pathFor,hashFile,assemble} from './storage.ts'
 const bucket=process.env.MEDIA_BUCKET
 const s3=bucket?new S3Client({}):null
-export const pathFor=(uid:string,name:string)=>join(root,uid,name)
-export async function hashFile(path:string){
-  const h=createHash('sha256')
-  for await(const part of createReadStream(path))h.update(part)
-  return h.digest('hex')
-}
 export async function version(uid:string,name:string,type:string){
   const path=pathFor(uid,name),size=(await stat(path)).size
   if(s3)await s3.send(new PutObjectCommand({Bucket:bucket,Key:uid+'/'+name,Body:createReadStream(path),ContentType:type,ContentLength:size}))
@@ -40,7 +34,7 @@ export async function upload(q:Query,u:Row,p:Row,b:Row,data?:Buffer){
   if(a.status!=='uploading')return {id:a.id,status:a.status}
   if(data){
     const part=Number(b.part)
-    check(Number.isInteger(part)&&part>=0&&data.length===Math.min(block,a.size-part*block)&&sha(data)===b.sha,'Corrupt upload chunk')
+    verifyPart(a.size,part,data,b.sha)
     const [old]=await q('SELECT sha FROM chunk WHERE asset=$1 AND part=$2',[a.id,part])
     if(old){check(old.sha===b.sha,'Chunk mismatch',409);return {part}}
     const path=pathFor(a.id,'part'+part)
@@ -51,14 +45,6 @@ export async function upload(q:Query,u:Row,p:Row,b:Row,data?:Buffer){
   check(parts.length===Math.ceil(a.size/block),'Resume missing chunks')
   await q("UPDATE asset SET status='queued' WHERE id=$1",[a.id])
   return {id:a.id,status:'queued'}
-}
-export async function assemble(a:Row){
-  async function* chunks(){
-    for(let i=0;i<Math.ceil(a.size/block);i++)yield* createReadStream(pathFor(a.id,'part'+i))
-  }
-  const file=pathFor(a.id,'source')
-  await pipeline(chunks(),createWriteStream(file))
-  check(await hashFile(file)===a.sha,'Original checksum failed')
 }
 export async function stream(req:any,reply:any,a:Row,name:string){
   const v=a.versions[name]

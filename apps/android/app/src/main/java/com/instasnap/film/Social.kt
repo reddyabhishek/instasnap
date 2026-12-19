@@ -61,6 +61,8 @@ import java.io.File
             }
         }
         if(p.uid.isEmpty()){Text("Account unavailable");return@Column}
+        if(own&&m.pending>0)Text("Uploading…",Modifier.padding(horizontal=16.dp),color=Grey)
+        if(own&&m.failed>0&&!m.filming)Action("Review failed uploads"){m.panel("Retries")}
         Column(Modifier.padding(16.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
                 Avatar(m,id,80){if(own)m.go("Edit")else m.go("Messages")}

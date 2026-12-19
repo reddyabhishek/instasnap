@@ -121,3 +121,48 @@ test('AC29 unique view, expiry and frozen clock',()=>{
  assert.equal(visible(s,a,86400000).posts.length,1)
  assert.equal(visible(s,a,story(run([]).run,86400000)).posts.length,2)
 })
+test('AC09 carousel capacity, tags and unknown mentions',()=>{
+ const {s,a,b}=setup()
+ const body={op:'publish',kind:'Post',assets:Array.from({length:10},id),tags:[b],caption:'@unknown #फोटो 🟩'}
+ social(s,a,body,0)
+ assert.equal(s.alerts.length,1)
+ assert.equal(s.alerts[0].to,b)
+ assert.throws(()=>social(s,a,{...body,assets:[...body.assets,id()]},0))
+ assert.throws(()=>social(s,a,{...body,caption:'#one '.repeat(31)},0))
+})
+test('AC10 bookmarks are private, follows and reposts do not edit playlists',()=>{
+ const {s,a,b,c,post}=setup()
+ for(const [kind,ref] of [['follow',a],['save',post.id],['repost',post.id]]){
+   for(let i=0;i<2;i++)social(s,b,{op:'edge',kind,ref,on:true},0)
+ }
+ assert.equal(visible(s,c,0).edges.length,2)
+ assert.equal(visible(s,b,0).edges.length,3)
+ assert.equal(s.feeds.length,0)
+ assert.equal(s.alerts.length,2)
+ assert.throws(()=>social(s,c,{op:'archive',table:'posts',ref:post.id},0))
+ assert.throws(()=>social(s,c,{op:'alert',to:a,text:'x'},0))
+})
+test('AC16 manual cue fires once and cancel does not erase earlier notifications',()=>{
+ const {run,device,b}=setup()
+ const x=run([{op:'alert',author:b,trigger:'manual',text:'◯',ms:0}])
+ control(x.s,x.run,'fire','owner',3000,[device])
+ control(x.s,x.run,'fire','owner',3100,[device])
+ control(x.s,x.run,'cancel','owner',3200,[device])
+ assert.equal(x.s.alerts.length,1)
+ assert.throws(()=>control(x.s,x.run,'resume','owner',3300,[device]))
+})
+test('AC30 import validation rejects invalid rows, credentials and case collisions',async()=>{
+ const {normalizeImport}=await import('../packages/contracts/import.ts')
+ const {s,a,b}=setup()
+ const original=snapshot(s)
+ const msg={op:'message',author:a,to:b,at:'3000',read:'false',text:'◯'}
+ const valid=normalizeImport([msg,msg])
+ assert.equal(valid.length,2)
+ assert.equal(valid[0].read,false)
+ assert.equal(valid[1].at,3000)
+ for(const invalid of [{...msg,at:'bad'},{...msg,to:'unknown'},{...msg,password:'x'},{...msg,read:'no'},{op:'feed',entries:'{}'}]){
+   assert.throws(()=>normalizeImport([msg,invalid]))
+ }
+ assert.throws(()=>normalizeImport([{op:'profile',username:'a'},{op:'profile',username:'A'}]))
+ assert.deepEqual(snapshot(s),original)
+})

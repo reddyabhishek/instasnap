@@ -28,6 +28,11 @@ import kotlinx.coroutines.*
 import org.json.JSONArray
 import java.io.File
 import java.io.IOException
+import okhttp3.Request
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okhttp3.Response
+import kotlin.coroutines.resume
 import java.time.*
 import java.time.format.DateTimeFormatter
 import kotlin.math.min
@@ -56,11 +61,14 @@ class Push:FirebaseMessagingService(){
         val link=shared(this)
         val id=message.data["id"]?:return
         if(link.me!=message.data["account"]||link.vault.get("run").isNotEmpty())return
-        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return
+        fun acknowledge(status:String){runCatching{link.api("/delivery",obj("id" to id,"status" to status))}}
+        acknowledge("received")
+        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){acknowledge("denied");return}
         val action=PendingIntent.getActivity(this,id.hashCode(),Intent(this,MainActivity::class.java).putExtra("alert",id),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         getSystemService(NotificationManager::class.java).notify(id.hashCode(),Notification.Builder(this,"activity")
             .setSmallIcon(R.drawable.snap).setContentTitle("InstaSnap").setContentText("New activity")
             .setAutoCancel(true).setContentIntent(action).build())
+        acknowledge("posted")
     }
 }
 data class Screen(val name:String,val ref:String="",val key:String=uuid())
@@ -87,6 +95,7 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
     var remote by mutableStateOf(vault.get("remote")=="true")
     var blocked by mutableStateOf(vault.get("run").isNotBlank())
     var online by mutableStateOf(false)
+    var streaming by mutableStateOf(false)
     var cached by mutableStateOf(false)
     var pulse by mutableLongStateOf(0)
     var clock=0L
@@ -97,12 +106,14 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
     var pending by mutableIntStateOf(0)
     var failed by mutableIntStateOf(0)
     var banner by mutableStateOf<J?>(null)
+    var projected by mutableStateOf<J?>(null)
+    var projectionCursor=""
     var direction=""
     var player:androidx.media3.exoplayer.ExoPlayer?=null
     var lastEpoch=-1
     var versions=""
     var refresh by mutableIntStateOf(0)
-    val state get()=data.row("state")
+    val state get()=projected?:data.row("state")
     val run get()=data.row("run")
     val phase get()=run.s("phase")
     val filming get()=phase in listOf("Armed","Running","Paused")
@@ -145,7 +156,7 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
             try{
                 withContext(Dispatchers.IO){synchronized(link){work()}}
                 activity.getSystemService(NotificationManager::class.java).cancelAll()
-                data=J();history.clear();versions="";positions.clear();lastEpoch=-1;draft.clear()
+                data=J();projected=null;history.clear();versions="";positions.clear();lastEpoch=-1;draft.clear()
                 me=link.me;screen=Screen("Home");sheet="";notice="";banner=null;blocked=false
                 refresh++
             }catch(e:Exception){notice=if(e is Failure||e is IllegalArgumentException)e.message.orEmpty() else "Couldn’t connect. Try again."}
@@ -173,6 +184,33 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
         "build" to BuildConfig.VERSION_CODE,"free" to activity.filesDir.usableSpace,"os" to Build.VERSION.RELEASE,"model" to Build.MODEL,
         "battery" to activity.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),
         "width" to activity.resources.configuration.screenWidthDp,"uncertainty" to uncertainty,"push" to vault.get("push"),"cursor" to data.s("cursor"))
+    suspend fun listen(){
+        val user=me
+        var backoff=500L
+        while(currentCoroutineContext().isActive&&user==me){
+            val base=link.host.removePrefix("https://")
+            val cursor=data.s("cursor").ifBlank{"0"}
+            val req=Request.Builder().url("wss://$base/api/v1/events?after=$cursor")
+                .header("Authorization","Bearer "+vault.get("access")).build()
+            val done=CompletableDeferred<Unit>()
+            val channel=link.http.newWebSocket(req,object:WebSocketListener(){
+                override fun onOpen(webSocket:WebSocket,response:Response){
+                    scope.launch{if(user==me){streaming=true;backoff=500L}}
+                }
+                override fun onMessage(webSocket:WebSocket,text:String){
+                    val event=runCatching{J(text)}.getOrNull()?:return
+                    scope.launch{
+                        if(me==user&&event.s("project_id")==vault.get("project")&&event.optInt("epoch")>=epoch&&
+                            event.optLong("stream_sequence")>data.optLong("cursor"))refresh++
+                    }
+                }
+                override fun onClosing(webSocket:WebSocket,code:Int,reason:String){done.complete(Unit)}
+                override fun onFailure(webSocket:WebSocket,t:Throwable,response:Response?){done.complete(Unit)}
+            })
+            try{done.await()}finally{channel.cancel();streaming=false}
+            delay(backoff);backoff=min(10000L,backoff*2)
+        }
+    }
     suspend fun heartbeat(){
         val info=info()
         val samples=if(uncertainty>100)5 else 1
@@ -196,17 +234,18 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
                 activity.getSystemService(NotificationManager::class.java).cancelAll()
             }
             cached=false;direction=""
-            if(lastEpoch>=0||fresh.uid.isBlank())blocked=false
+            if(fresh.uid.isBlank()||lastEpoch>=0&&fresh.s("phase")=="Prepared")blocked=false
             lastEpoch=newEpoch
         }
         if(data.length()>0&&result.row("state").row("settings").optInt("apply")!=state.row("settings").optInt("apply")){
             versions="";refresh++
         }else versions=if(fresh.uid.isBlank())result.row("state").list("feeds").joinToString("&","?"){it.s("name")+"="+it.uid}else ""
-        if(data.s("cursor")!=result.s("cursor")||data.length()==0||versions=="?"||result.row("state").optJSONArray("feeds").toString()!=state.optJSONArray("feeds").toString()){
-            data=result
+        if(projected!=null||result.optLong("at")/60000!=data.optLong("at")/60000||data.s("cursor")!=result.s("cursor")||data.length()==0||versions=="?"||result.row("state").optJSONArray("feeds").toString()!=state.optJSONArray("feeds").toString()){
+            data=result;projected=null;projectionCursor=""
             withContext(Dispatchers.IO){File(link.dir,"snapshot").writeText(result.toString())}
         }else data.put("at",result.optLong("at"))
         if(vault.get("run")!=fresh.uid){vault.put("run",fresh.uid)}
+        if(fresh.uid==""&&blocked)blocked=false
         val cmd=fresh.row("direction")
         if(!blocked&&cmd.uid.isNotBlank()&&cmd.uid!=direction&&(remote||cmd.s("op")=="wall")){
             direction=cmd.uid;go(cmd.s("route"),cmd.s("ref"),true)
@@ -239,7 +278,10 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
     LaunchedEffect(m.me){
         if(m.me.isBlank())return@LaunchedEffect
         val saved=File(m.link.dir,"snapshot")
-        if(saved.exists())runCatching{m.data=J(saved.readText())}
+        if(saved.exists())runCatching{
+            val previous=J(saved.readText())
+            if(previous.uid==m.me){m.data=previous;m.lastEpoch=previous.optInt("epoch")}
+        }
         m.link.dir.listFiles().orEmpty().filter{it.extension=="job"}.forEach(m.link::schedule)
         var pause=300L
         while(isActive){
@@ -249,9 +291,11 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
             }catch(e:IOException){m.online=false;pause=min(10000,pause*2)}
             catch(e:Failure){if(e.status==401){m.me="";m.notice="Sign in again";break}}
             val before=m.refresh
-            withTimeoutOrNull(if(m.filming)200L else pause){while(m.refresh==before)delay(50)}
+            val sleep=when{!m.foreground->10000L;!m.online->pause;m.streaming->2000L;m.filming->220L;else->450L}
+            withTimeoutOrNull(sleep){while(m.refresh==before)delay(50)}
         }
     }
+    LaunchedEffect(m.me,m.foreground){if(m.me.isNotBlank()&&m.foreground)m.listen()}
     LaunchedEffect(m.me,m.epoch){
         if(m.me.isBlank())return@LaunchedEffect
         while(isActive){
@@ -259,9 +303,24 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
             delay(if(m.run.uid.isEmpty())10000 else 2000)
         }
     }
-    LaunchedEffect(m.me,m.epoch,m.data.optJSONArray("assets")?.length()){
-        if(m.me.isBlank())return@LaunchedEffect
+    LaunchedEffect(m.me,m.epoch,m.data.optJSONArray("assets")?.length(),m.online,m.run.uid){
+        if(m.me.isBlank()||!m.online)return@LaunchedEffect
         val assets=m.data.list("assets")
+        val required=assets.sumOf{asset->listOf("play","poster","small").sumOf{type->
+            if(m.link.local(asset.uid,type).exists())0L else asset.row("versions").row(type).optLong("size")
+        }}
+        if(m.run.uid!=""&&required>m.link.dir.usableSpace-2147483648L){m.cached=false;return@LaunchedEffect}
+        if(m.run.uid==""){
+            val keep=assets.map{it.uid}.toSet()
+            val managed=m.link.dir.listFiles().orEmpty().filter{it.name.substringAfterLast('-') in listOf("play","small","poster")}
+            var bytes=managed.sumOf{it.length()}
+            for(file in managed.sortedBy{it.lastModified()}){
+                if(file.name.substringBeforeLast('-') !in keep||bytes>4294967296L){
+                    val size=file.length()
+                    if(file.delete())bytes-=size
+                }
+            }
+        }
         var success=true
         for(a in assets){
             for(type in listOf("poster","play","small")){
@@ -271,11 +330,13 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
             }
         }
         m.cached=success&&m.data.length()>0
+        if(!success){delay(3000);m.online=false}
     }
     LaunchedEffect(m.activity.destination,m.data){
         val dest=m.activity.destination
         if(dest.isNotEmpty()&&m.data.length()>0){
             m.openAlert(m.find("alerts",dest));m.activity.destination=""
+            withContext(Dispatchers.IO){runCatching{m.link.api("/delivery",obj("id" to dest,"status" to "opened"))}}
         }
     }
     LaunchedEffect(m.notice){if(m.notice.isNotBlank()){delay(3500);m.notice=""}}

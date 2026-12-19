@@ -4,6 +4,7 @@ import ws from '@fastify/websocket'
 import rate from '@fastify/rate-limit'
 import files from '@fastify/static'
 import {resolve} from 'node:path'
+import {pathToFileURL} from 'node:url'
 import {access,mkdir} from 'node:fs/promises'
 import {db,devices,emit,matches,persist,sha,token,transaction} from './db.ts'
 import {apply} from './actions.ts'
@@ -11,7 +12,7 @@ import {root,block,stream,accessible} from './media.ts'
 import {check,Problem,visible,formatted} from '../../packages/contracts/core.ts'
 import {ready,story,replay} from '../../packages/contracts/takes.ts'
 import type {Row} from '../../packages/contracts/core.ts'
-const app=Fastify({bodyLimit:block,logger:false})
+export const app=Fastify({bodyLimit:block,logger:false})
 const prefix='/api/v1',origin=process.env.ORIGIN||'http://localhost:8080'
 const secure=origin.startsWith('https://')
 await mkdir(root,{recursive:true})
@@ -86,6 +87,13 @@ app.post(prefix+'/logout',async(req,reply)=>{
   reply.clearCookie('access',{path:prefix}).clearCookie('refresh',{path:prefix})
   return {ok:true}
 })
+app.post(prefix+'/delivery',async(req:any)=>{
+  const u=await auth(req,false)
+  const {id,status}=req.body
+  check(['received','posted','opened','denied'].includes(status),'Invalid state')
+  await db.query('UPDATE delivery SET status=$1 WHERE account=$2 AND id=$3 AND session=$4',[status,u.id,id,u.hash])
+  return {ok:true}
+})
 app.post(prefix+'/heartbeat',async(req:any)=>{
   const u=await auth(req,false)
   const {push,...info}=req.body
@@ -99,6 +107,7 @@ app.get(prefix+'/media/:id/:name',async(req:any,reply)=>{
   check(a,'Not found',404)
   if(u.role==='actor'&&a.owner!==u.id){
     const [p]=(await db.query('SELECT run,state FROM project')).rows
+    check(!p.run||p.run.target===u.id&&p.run.devices.includes(u.device),'Take restricted',403)
     check(name!=='source'&&(accessible(p.state,u.id,story(p.run,Date.now())).has(id)||p.run?.prepared===id&&p.run.target===u.id&&p.run.devices.includes(u.device)),'Access denied',403)
   }
   return stream(req,reply,a,name)
@@ -117,6 +126,7 @@ for(const admin of [true,false]){
       const [p]=await q('SELECT id,state,revision,run,epoch FROM project WHERE id=$1',[u.project])
       const now=Date.now(),at=story(p.run,now)
       const assigned=p.run?.target===u.id&&p.run.devices.includes(u.device)
+      check(admin||!p.run||assigned,'Device not assigned to this take',403)
       const run=admin||assigned?p.run:null
       const versions:Row={}
       if(!admin&&!p.run)for(const name of ['Home','Reels','Stories','Search'])if(req.query[name])versions[name]=req.query[name]
@@ -133,6 +143,7 @@ for(const admin of [true,false]){
         result.assets=await q('SELECT * FROM asset ORDER BY created DESC')
         result.admins=await q("SELECT id,login,role FROM account WHERE role!='actor'")
         result.push=!!process.env.GOOGLE_APPLICATION_CREDENTIALS
+        result.delivery=await q('SELECT id,status,created FROM delivery ORDER BY created DESC LIMIT 30')
       }else{
         const ids=accessible(p.state,u.id,at)
         if(run?.prepared)ids.add(run.prepared)
@@ -156,6 +167,11 @@ for(const admin of [true,false]){
       check(b.epoch===p.epoch,'Take changed. Refresh first.',409)
       if(admin&&!['upload','chunk','complete','control','reset'].includes(b.op))check(String(b.expected_revision)===p.revision,'Updated elsewhere. Refresh revision '+p.revision,409)
       if(b.op==='control')check(p.run&&p.run.id===b.take,'Wrong take',409)
+      if(!admin){
+        check(!p.run||p.run.target===u.id&&p.run.devices.includes(u.device),'Device not assigned to this take',403)
+        const [active]=await q('SELECT 1 FROM session WHERE hash=$1 AND account=$2',[u.hash,u.id])
+        check(active,'Session ended',401)
+      }
       if(b.op==='import'&&b.dry)await q('SAVEPOINT preview')
       const count=p.state.alerts.length
       const result=await apply(q,p,u,b,bytes)
@@ -171,6 +187,14 @@ for(const admin of [true,false]){
   app.post(base+'/actions',write)
   app.put(base+'/uploads/:id/:part',write)
 }
+app.get(prefix+'/admin/history',async(req:any)=>{
+  const u=await auth(req,true)
+  const limit=Math.min(100,Math.max(1,parseInt(req.query.limit)||30))
+  const before=req.query.before||'9223372036854775807'
+  check(/^\d{1,19}$/.test(before),'Invalid cursor')
+  const {rows}=await db.query('SELECT seq,actor,type,created,epoch FROM outbox WHERE project=$1 AND seq<$2 ORDER BY seq DESC LIMIT $3',[u.project,before,limit])
+  return {items:rows,next:rows.length===limit?rows.at(-1).seq:null}
+})
 app.get(prefix+'/admin/export',async(req:any)=>{
   const u=await auth(req,true);check(u.role==='owner','Owner required',403)
   return transaction(async q=>{
@@ -197,4 +221,4 @@ app.get(prefix+'/events',{websocket:true},(socket,req:any)=>{
   socket.on('close',()=>clearInterval(timer))
 })
 await app.register(files,{root:resolve('apps/admin/dist')})
-await app.listen({host:process.env.HOST||'127.0.0.1',port:Number(process.env.PORT||8080)})
+if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)await app.listen({host:process.env.HOST||'127.0.0.1',port:Number(process.env.PORT||8080)})

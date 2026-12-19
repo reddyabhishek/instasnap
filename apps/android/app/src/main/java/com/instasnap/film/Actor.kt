@@ -126,7 +126,8 @@ fun label(p:J,key:String):String{
     Box(Modifier.fillMaxSize().background(if(reel||full)Black else White).pointerInput(m.phase){
         if(m.phase=="Running")awaitEachGesture{
             awaitFirstDown(requireUnconsumed=false)
-            val second=awaitPointerEvent()
+            var second=awaitPointerEvent()
+            while(second.changes.count{it.pressed}==1)second=awaitPointerEvent()
             if(second.changes.count{it.pressed}>=2){
                 if(withTimeoutOrNull(5000){while(awaitPointerEvent().changes.count{it.pressed}>=2){};true}==null)m.panel("Emergency")
             }
@@ -237,7 +238,10 @@ fun label(p:J,key:String):String{
     val liked=m.edge("like",p.uid)
     val saved=m.edge("save",p.uid)
     LaunchedEffect(active,p.uid,m.foreground){
-        if(active&&m.foreground&&(!m.filming||m.run.optBoolean("views"))){delay(2000);m.toggle("view",p.uid,true)}
+        if(active&&m.foreground&&(!m.filming||m.run.optBoolean("views"))){
+            val duration=m.data.list("assets").find{it.uid==files.first()}?.row("versions")?.row("play")?.optDouble("duration",0.0)?:0.0
+            delay(if(duration in 0.001..2.0)(duration*1000).toLong() else 2000L);m.toggle("view",p.uid,true)
+        }
     }
     @Composable fun byline(){
         Row(Modifier.fillMaxWidth().height(54.dp).padding(start=14.dp),verticalAlignment=Alignment.CenterVertically){

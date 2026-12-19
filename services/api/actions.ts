@@ -1,3 +1,4 @@
+import {normalizeImport} from '../../packages/contracts/import.ts'
 import {check,feed,get,id,profile,roles,setMetric,social,str} from '../../packages/contracts/core.ts'
 import {control,prepare,snapshot,story,timeline,trigger} from '../../packages/contracts/takes.ts'
 import type {Row,State} from '../../packages/contracts/core.ts'
@@ -12,7 +13,7 @@ async function checkMedia(q:Query,p:Row,u:Row,b:Row){
   for(const uid of ids){
     const [a]=await q("SELECT * FROM asset WHERE project=$1 AND id=$2 AND status='ready'",[p.id,uid])
     check(a,'Missing or processing asset '+uid)
-    check(u.role!=='actor'||a.owner===u.id||p.run?.target===u.id&&p.run?.prepared===uid,'Access denied',403)
+    check(u.role!=='actor'||a.owner===u.id||b.op==='profile'&&get(p.state.profiles,u.id).avatar===uid||p.run?.target===u.id&&p.run?.prepared===uid,'Access denied',403)
     if(b.op==='publish'){
       check(!a.video||ids.length===1,'Use only photos in a carousel')
       b.video=a.video
@@ -63,6 +64,7 @@ export async function apply(q:Query,p:Row,u:Row,b:Row,bytes?:Buffer):Promise<Row
     case 'scene':{
       check(!r,'Stop the current take')
       const config=b.config
+      check(config&&typeof config==="object","Supply a preset")
       await checkMedia(q,p,u,config)
       config.cues=timeline(s,config)
       const uid=id()
@@ -87,12 +89,8 @@ export async function apply(q:Query,p:Row,u:Row,b:Row,bytes?:Buffer):Promise<Row
     case 'import':{
       check(!r,'Stop the take first')
       const items:Row[]=b.csv?parse(b.csv,{columns:true,bom:true,skip_empty_lines:true}):b.items
-      check(Array.isArray(items)&&items.length<=10000,'Supply up to 10,000 operations')
       const old=structuredClone(s)
-      for(const item of items){
-        check(['profile','comment','message','publish','feed','metric','scene'].includes(item.op),'Unsupported import row')
-        for(const k of ['assets','tags','entries','config'])if(typeof item[k]==='string')item[k]=JSON.parse(item[k])
-        if(item.at)item.at=Number(item.at)
+      for(const item of normalizeImport(items)){
         if(item.op==='profile'&&!item.id)item.password=token()
         await apply(q,p,u,{...item,silent:true,history:true})
       }

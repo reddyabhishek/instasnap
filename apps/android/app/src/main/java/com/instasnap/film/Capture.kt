@@ -218,8 +218,8 @@ fun duration(file:File)=runCatching{
                             val item=EditedMediaItem.Builder(clip).setRemoveAudio(m.muted).build()
                             transformer.removeAllListeners()
                             transformer.addListener(object:Transformer.Listener{
-                                override fun onCompleted(composition:Composition,exportResult:ExportResult){edit=output;exporting=false}
-                                override fun onError(composition:Composition,exportResult:ExportResult,exportException:ExportException){exporting=false;m.notice="Couldn’t prepare preview"}
+                                override fun onCompleted(composition:androidx.media3.transformer.Composition,exportResult:ExportResult){edit=output;exporting=false}
+                                override fun onError(composition:androidx.media3.transformer.Composition,exportResult:ExportResult,exportException:ExportException){exporting=false;m.notice="Couldn’t prepare preview"}
                             })
                             exporting=true
                             runCatching{transformer.start(item,output.path)}.onFailure{exporting=false;m.notice="Check trim"}

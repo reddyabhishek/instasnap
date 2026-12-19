@@ -33,6 +33,18 @@ import java.io.File
                 when(kind){
                     "Crew"->Crew(m)
                     "Emergency"->{Text("Stop local playback?");Action("Stop",Red){m.blocked=true;m.sheet="";m.player?.pause();m.banner=null};Action("Continue"){m.sheet=""}}
+                    "Retries"->{
+                        val jobs=m.link.dir.listFiles().orEmpty().filter{it.extension=="review"}
+                        for(job in jobs){
+                            val task=J(job.readText())
+                            val same=task.row("body").optInt("epoch")==m.epoch
+                            if(same)Action("Retry "+task.row("body").s("op")){
+                                val file=File(job.path.removeSuffix(".review"))
+                                if(job.renameTo(file))m.link.schedule(file)
+                                m.sheet=""
+                            }else Text("Saved from a previous take")
+                        }
+                    }
                     "Accounts"->{
                         if(m.run.uid.isEmpty()){
                             val users=J(m.vault.get("users").ifBlank{"{}"})
