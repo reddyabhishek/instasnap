@@ -2,6 +2,7 @@ FROM node:24.24.0-bookworm-slim AS build
 WORKDIR /srv
 COPY package*.json ./
 RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
+COPY docs/templates/scenes.json docs/templates/scenes.json
 COPY packages packages
 COPY apps/admin apps/admin
 COPY services services

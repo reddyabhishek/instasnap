@@ -28,3 +28,5 @@ img{height:50px;width:50px;object-fit:cover;vertical-align:middle;border-radius:
 [role=status] button{background:none;border:0}
 @media(max-width:980px){.shell{grid-template-columns:190px minmax(0,1fr)}aside{padding:18px 6px}aside button{font-size:13px}.stats{grid-template-columns:1fr 1fr}.form{grid-template-columns:1fr 1fr}main{padding:20px 14px}}
 @media(max-width:680px){.shell{display:block}aside{height:auto;position:static}nav{display:flex;overflow:auto}aside small{display:none}.form{grid-template-columns:1fr}}
+.incoming,.outgoing{padding:8px 14px;width:fit-content;max-width:75%;border-radius:18px;background:#f1f3f5;overflow-wrap:anywhere}
+.outgoing{background:#494ae2;color:white;margin-left:auto}

@@ -1,1 +1,1 @@
-{"compilerOptions":{"noEmit":true,"target":"es2023","module":"NodeNext","allowImportingTsExtensions":true,"erasableSyntaxOnly":true,"jsx":"react-jsx","esModuleInterop":true,"skipLibCheck":true,"strictNullChecks":true},"include":["packages","services","apps/admin","tests"]}
+{"compilerOptions":{"noEmit":true,"resolveJsonModule":true,"target":"es2023","module":"NodeNext","allowImportingTsExtensions":true,"erasableSyntaxOnly":true,"jsx":"react-jsx","esModuleInterop":true,"skipLibCheck":true,"strictNullChecks":true},"include":["packages","services","apps/admin","tests"]}

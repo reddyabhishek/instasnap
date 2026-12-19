@@ -2,6 +2,7 @@
 !package.json
 !package-lock.json
 !tsconfig.json
+!docs/templates/scenes.json
 !packages/
 !packages/**
 !services/

@@ -58,14 +58,14 @@ function App(){
  if(!data)return <Login load={load}/>
  const d=data
  async function save(b:Row){
-   const payload={...b,epoch:d.epoch,expected_revision:editRev.current||d.revision,take:d.run?.id}
+   const payload={...b,project:d.project,epoch:d.epoch,expected_revision:editRev.current||d.revision,take:d.run?.id}
    const fingerprint=JSON.stringify(payload)
    if(last.current!==fingerprint){key.current=id();last.current=fingerprint}
    wait(true)
    try{
      const r=await api('/admin/actions',payload,{'Idempotency-Key':key.current})
      last.current='';dirty.current=false;editRev.current=''
-     msg(r.code?'Pairing code  '+r.code+'  ·  valid for 10 minutes':r.count!=null?r.count+' validated':'Saved')
+     msg(r.code?'Pairing code  '+r.code+'  ·  valid for 10 minutes':r.count!=null?r.count+(b.op==='validate'||b.dry?' validated':' saved'):'Saved')
      await load();return r
    }catch(e){msg(String(e))}finally{wait(false)}
  }
@@ -89,6 +89,10 @@ function Manager({page,d,save,msg,load}:any){
  const choice=<Field name="Profile" value={person} items={profiles} set={choose}/>
  const apply=async(op:string,v:Row=x)=>{if(await save({...v,op}))set({})}
  const archive=(table,r)=><button onClick={()=>confirm('Archive this record?')&&save({op:'archive',table,ref:r.id,author:r.author})}>Archive</button>
+ const [selection,selectRows]=useState<string[]>([])
+ const selectRow=row=><Toggle name="Select" on={selection.includes(row.id)} set={yes=>selectRows(yes?[...selection,row.id]:selection.filter(id=>id!==row.id))}/>
+ const bulk=table=><button disabled={!selection.length||!!d.run} onClick={async()=>{if(confirm('Archive '+selection.length+' selected records?')&&await save({op:'bulkArchive',table,ids:selection}))selectRows([])}}>Archive selected ({selection.length})</button>
+ const visibility=(table,row)=><button disabled={!!d.run} onClick={()=>save({op:'visibility',table,ref:row.id,hidden:!row.hidden})}>{row.hidden?'Show':'Hide'}</button>
  const devices=<Grid columns={['Device','Profile','Screen','Connection','Cache','Free','Actions']} rows={d.devices.map(r=>[<details><summary>{r.label}</summary><pre>{JSON.stringify(r,null,2)}</pre></details>,user(r.actor),r.screen,r.revoked?'Revoked':d.now-r.last>10000?'Disconnected':d.now-r.last>6000?'Stale':'Connected',r.cached?'Ready':'Pending',Math.floor(r.free/1073741824)+' GB',!r.revoked&&<button onClick={()=>confirm('Revoke device?')&&save({op:'revoke',id:r.id})}>Revoke</button>])}/>
  const uploads=<Grid columns={['Preview','Asset','Source','Status','Size','Files']} rows={d.assets.filter(find).slice(0,page?undefined:6).map(a=>[a.status==='ready'&&<img src={media(a.id)}/>,<details><summary>{a.id.slice(0,8)}</summary><pre>{JSON.stringify(a,null,2)}</pre></details>,a.device?'Device':'Admin',a.error?<button onClick={()=>save({op:'retry',id:a.id})}>{a.error} Retry</button>:a.status,Math.ceil(a.size/1048576)+' MB',a.status==='ready'&&<><a href={media(a.id,'source')}>Original</a> <a href={media(a.id,'play')} target="_blank">Playback</a></>])}/>
  const picker=<label>Ready media · select in order<div className="tiles">{assets.map(a=><button key={a.id} className={x.assets?.includes(a.id)?'selected':''} onClick={()=>set({...x,assets:x.assets?.includes(a.id)?x.assets.filter(i=>i!==a.id):[...x.assets||[],a.id]})}><img src={media(a.id)}/>{x.assets?.includes(a.id)?x.assets.indexOf(a.id)+1:a.video?'Video':'Image'}</button>)}</div></label>
@@ -104,7 +108,7 @@ function Manager({page,d,save,msg,load}:any){
  <h2>Devices</h2>{devices}<h2>Recent uploads</h2>{uploads}<p>{d.push?'Native push configured':'Native push not configured'}</p></>
  if(page===1)return <><section><h2>{x.id?'Edit':'Create'} profile</h2><div className="form">{f('username','Username')}{f('name','Display name')}{f('password',x.id?'New password (optional)':'Password',null,'password')}{f('bio','Biography')}{f('role','Role slot')}{f('avatar','Avatar',opts(assets.filter(a=>!a.video)))}</div>
  {['verified','online','hideSeen','hidden'].map(k=><Toggle key={k} name={k} on={x[k]} set={v=>set({...x,[k]:v})}/>)}<button className="primary" onClick={()=>apply('profile')}>Save profile</button></section>
- {counter()}{query}<Grid columns={['Account','Name','Role','Metrics','Actions']} rows={s.profiles.filter(p=>!p.archived&&find(p)).map(p=>[p.username,p.name,p.role,totals(p),<><button onClick={()=>set(p)}>Edit</button><button onClick={()=>set({...p,id:undefined,username:''})}>Duplicate</button>{archive('profiles',p)}</>])}/>
+ {counter()}{query}{bulk('profiles')}<Grid columns={['Account','Name','Role','Metrics','Actions']} rows={s.profiles.filter(p=>!p.archived&&find(p)).map(p=>[p.username,p.name,p.role,totals(p),<>{selectRow(p)}<button onClick={()=>set(p)}>Edit</button><button onClick={()=>set({...p,id:undefined,username:''})}>Duplicate</button>{archive('profiles',p)}</>])}/>
  <h2>Relationships</h2><div className="form">{f('author','Follower',profiles)}{f('ref','Following',profiles)}<button onClick={()=>save({op:'edge',kind:'follow',on:true,author:x.author,ref:x.ref})}>Follow</button></div>
  {s.edges.filter(e=>e.kind==='follow').map(e=><p key={e.id}>{user(e.author)} → {user(e.ref)} <button onClick={()=>save({...e,op:'edge',on:false})}>Unfollow</button></p>)}</>
  if(page===2)return <>
@@ -113,12 +117,13 @@ function Manager({page,d,save,msg,load}:any){
  {query}{uploads}
  <section><h2>{x.id?'Edit post':'Publish'}</h2>{!x.id&&picker}<div className="form">{f('author','Post as',profiles)}{f('kind','Format',['Post','Reel','Story'])}{f('caption','Caption')}{f('order','Comment order',['oldest','newest','pinned'])}{f('fit','Presentation',['fit','crop'])}
  <label>Tag accounts<select multiple value={x.tags||[]} onChange={e=>set({...x,tags:Array.from(e.target.selectedOptions,(o:HTMLOptionElement)=>o.value)})}>{profiles}</select></label></div>
- <button className="primary" onClick={()=>apply(x.id?'editPost':'publish',{...x,ref:x.id})}>Save post</button></section>{counter()}{choice}
- <Grid columns={['Post','Account','Caption','Metrics','Actions']} rows={s.posts.filter(p=>!p.archived&&(!person||person===p.author)&&find(p)).map(p=>[<img src={media(p.assets[0])}/>,user(p.author),p.caption,totals(p),<><button onClick={()=>set(p)}>Edit</button>{archive('posts',p)}</>])}/>
+ <button className="primary" onClick={()=>apply(x.id?'editPost':'publish',{...x,ref:x.id})}>Save post</button></section>{counter()}{choice}{bulk('posts')}
+ <Grid columns={['Post','Account','Caption','Metrics','Actions']} rows={s.posts.filter(p=>!p.archived&&(!person||person===p.author)&&find(p)).map(p=>[<img src={media(p.assets[0])}/>,user(p.author),p.caption,totals(p),<>{selectRow(p)}<button onClick={()=>set(p)}>Edit</button>{visibility('posts',p)}{archive('posts',p)}</>])}/>
  <h2>Comments</h2><div className="form">{f('ref','Post',posts)}{f('author','Comment as',profiles)}{f('text','Text')}{f('position','Position')}</div>
  <Toggle name="Pinned" on={x.pinned} set={v=>set({...x,pinned:v})}/><button onClick={()=>apply(x.edit?'editComment':'comment',{...x,ref:x.edit||x.ref})}>{x.edit?'Save edit':x.parent?'Reply':'Comment'}</button>
- <Grid columns={['Profile','Text','Actions']} rows={s.comments.filter(c=>!c.archived&&find(c)).map(c=>[user(c.author),c.text,<><button onClick={()=>set({...c,edit:c.id})}>Edit</button>{!c.parent&&<button onClick={()=>set({parent:c.id,ref:c.ref})}>Reply</button>}{archive('comments',c)}</>])}/>
- <h2>Interactions</h2><Grid columns={['Account','Action','Reference']} rows={s.edges.filter(find).map(e=>[user(e.author),e.kind,e.ref])}/></>
+ <Grid columns={['Profile','Text','Actions']} rows={s.comments.filter(c=>!c.archived&&find(c)).map(c=>[user(c.author),c.text,<><button onClick={()=>set({...c,edit:c.id})}>Edit</button>{!c.parent&&<button onClick={()=>set({parent:c.id,ref:c.ref})}>Reply</button>}{visibility('comments',c)}{archive('comments',c)}</>])}/>
+ <h2>Interactions</h2><div className="form">{g('author','Act as',profiles)}{g('ref','Target',opts([...s.posts,...s.comments]))}{g('kind','Interaction',['like','commentLike','repost','save','storyView'])}<button onClick={()=>save({op:'edge',author:extra.author,ref:extra.ref,kind:extra.kind,on:true,silent:true})}>Add interaction</button></div>
+ <Grid columns={['Account','Action','Reference','']} rows={s.edges.filter(find).map(e=>[user(e.author),e.kind,e.ref,e.kind!=='view'&&<button onClick={()=>save({...e,op:'edge',on:false})}>Remove</button>])}/></>
  if(page===3){
   const live=lookup(s.feeds,s.settings.published[name]),draft=s.feeds.find(t=>t.name===name&&t.draft)||live||{entries:[]}
   const rows=x.entries||draft.entries,loop=x.loop??draft.loop
@@ -129,10 +134,12 @@ function Manager({page,d,save,msg,load}:any){
  }
  if(page===4)return <><section><div className="form">{f('author','From',profiles)}{f('to','To',profiles)}{f('text','Message',null,'textarea')}{f('when','Historical time',null,'datetime-local')}{f('seq','Sequence')}{f('asset','Attachment',opts(assets))}{f('ref','Share post',posts)}</div>
  <Toggle name="Already read" on={x.read} set={v=>set({...x,read:v})}/><button className="primary" onClick={()=>apply('message',{...x,history:!!x.when,at:x.when?Date.parse(x.when):undefined,silent:!!x.when})}>Send</button><button onClick={()=>set({...x,to:x.author,author:x.to})}>Swap participants</button></section>
- <div className="form">{query}{choice}</div>
- <Grid columns={['Story date','From','To','Message','Read','']} rows={s.messages.filter(m=>!m.archived&&find(m)&&(!person||person===m.to||person===m.author)).sort((a,b)=>a.at-b.at||a.seq-b.seq||a.id.localeCompare(b.id)).map(m=>[new Date(m.at).toLocaleString(),user(m.author),user(m.to),m.text||m.asset||m.ref,m.read?'Yes':'No',archive('messages',m)])}/></>
+ <div className="form">{query}{choice}{g('recipient','Recipient',profiles)}{g('after','After',null,'datetime-local')}{g('before','Before',null,'datetime-local')}</div>
+ <button onClick={()=>save({...x,op:'share',to:[x.to]})}>Share post as sender</button>
+ {person&&<section><h2>Conversation preview · {user(person)}</h2>{s.messages.filter(m=>!m.archived&&!m.hidden&&(m.to===person||m.author===person)&&(!extra.recipient||[m.author,m.to].includes(extra.recipient))).sort((a,b)=>a.at-b.at||a.seq-b.seq).map(m=><p className={m.author===person?'outgoing':'incoming'} key={m.id}>{m.text||'Attachment'}</p>)}</section>}
+ <Grid columns={['Story date','From','To','Message','Read','']} rows={s.messages.filter(m=>!m.archived&&find(m)&&(!extra.recipient||m.to===extra.recipient)&&(!extra.after||m.at>=Date.parse(extra.after))&&(!extra.before||m.at<=Date.parse(extra.before))&&(!person||person===m.to||person===m.author)).sort((a,b)=>a.at-b.at||a.seq-b.seq||a.id.localeCompare(b.id)).map(m=>[new Date(m.at).toLocaleString(),user(m.author),user(m.to),m.text||m.asset||m.ref,m.read?'Yes':'No',<>{visibility('messages',m)}{archive('messages',m)}</>])}/></>
  if(page===5||page===6)return <Studio {...{d,save,msg,page}}/>
- if(page===7)return <><section>{f('label','Device label')}<button className="primary" onClick={()=>apply('pair')}>Generate pairing code</button></section>{devices}<h2>Native delivery</h2><Grid columns={['ID','State','UTC']} rows={(d.delivery||[]).map(a=>[a.id,a.status,a.created])}/></>
+ if(page===7)return <><section>{f('label','Device label')}<button className="primary" onClick={()=>apply('pair')}>Generate pairing code</button></section>{devices}<h2>Native delivery</h2>{d.push?<div className="form">{g('id','Phone',opts(d.devices))}{g('alert','Existing notification',opts(s.alerts))}<button onClick={()=>save({...extra,op:'pushTest'})}>Rehearse push</button></div>:<p>Native push not configured</p>}<Grid columns={['ID','State','UTC']} rows={(d.delivery||[]).map(a=>[a.id,a.status,a.created])}/></>
  if(page===8){
   async function importFile(dry:boolean){try{const body=x.csv?null:JSON.parse(x.content);if(!x.csv&&body?.schema!==1)throw Error('Expected schema 1');await save({op:'import',dry,...(x.csv?{csv:x.content}:{items:body.items})})}catch(e){msg(String(e))}}
   async function restore(dry:boolean){

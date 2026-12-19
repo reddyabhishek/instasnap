@@ -167,7 +167,7 @@ export function social(s:State,actor:string,b:Row,now:number,options:Row={}):Row
       check(key!=='follow'||target.id!==actor,'Cannot follow yourself')
       if(key==='view'&&options.take&&!options.views)return {}
       const session=key==='view'?options.session:null
-      const prior=s.edges.find(e=>e.kind===key&&e.author===actor&&e.ref===b.ref&&e.session===session)
+      const prior=s.edges.find(e=>e.kind===key&&e.author===actor&&e.ref===b.ref&&(e.session??null)===session)
       const on=!!b.on
       if(on===!!prior)return prior||{}
       check(on||!['storyView','view'].includes(key)||options.admin,'View already counted')
@@ -199,10 +199,10 @@ export function social(s:State,actor:string,b:Row,now:number,options:Row={}):Row
 export function visible(s:State,user:string,now:number,versions:Row={}){
   const profiles=s.profiles.filter(p=>!p.archived&&(!p.hidden||p.id===user))
   const ids=new Set(profiles.map(p=>p.id))
-  const posts=s.posts.filter(p=>ids.has(p.author)&&!p.archived&&(p.kind!=='Story'||p.at+86400000>now))
+  const posts=s.posts.filter(p=>ids.has(p.author)&&!p.archived&&!p.hidden&&(p.kind!=='Story'||p.at+86400000>now))
   const refs=new Set(posts.map(p=>p.id))
-  const messages=s.messages.filter(m=>!m.archived&&(m.to===user||m.author===user)).sort((a,b)=>a.at-b.at||a.seq-b.seq||a.id.localeCompare(b.id))
-  return {profiles,posts,comments:s.comments.filter(c=>refs.has(c.ref)&&!c.archived),messages,
+  const messages=s.messages.filter(m=>!m.archived&&!m.hidden&&(m.to===user||m.author===user)).sort((a,b)=>a.at-b.at||a.seq-b.seq||a.id.localeCompare(b.id))
+  return {profiles,posts,comments:s.comments.filter(c=>refs.has(c.ref)&&!c.archived&&!c.hidden),messages,
     edges:s.edges.filter(e=>e.author===user||e.kind==='follow'||e.kind==='repost'||(e.kind==='storyView'&&posts.some(p=>p.id===e.ref&&p.author===user))),
     alerts:s.alerts.filter(n=>n.to===user),feeds:s.feeds.filter(f=>!f.draft&&(versions[f.name]||s.settings.published[f.name])===f.id),settings:s.settings}
 }

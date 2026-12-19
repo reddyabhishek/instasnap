@@ -1,3 +1,4 @@
+import {candidates,promote} from '../../packages/contracts/promotion.ts'
 import {normalizeImport} from '../../packages/contracts/import.ts'
 import {check,feed,get,id,profile,roles,setMetric,social,str} from '../../packages/contracts/core.ts'
 import {control,prepare,snapshot,story,timeline,trigger} from '../../packages/contracts/takes.ts'
@@ -35,7 +36,7 @@ export async function apply(q:Query,p:Row,u:Row,b:Row,bytes?:Buffer):Promise<Row
   check(admin||actorOps.includes(op),'Access denied',403)
   check(!['account','import','settings'].includes(op)||u.role==='owner','Owner required',403)
   if(['upload','complete','chunk'].includes(op))return upload(q,u,p,b,bytes)
-  if(!admin&&r)check(r.target===u.id&&r.devices.includes(u.device)&&!['Paused','Cancelled','Stopped','Failed'].includes(r.phase),'Take locked',409)
+  if(!admin&&r)check(r.target===u.id&&r.devices.includes(u.device)&&!['Paused','Cancelled','Stopped','Failed','Completed'].includes(r.phase),'Take locked',409)
   await checkMedia(q,p,u,b)
   switch(op){
     case 'account':{
@@ -63,6 +64,38 @@ export async function apply(q:Query,p:Row,u:Row,b:Row,bytes?:Buffer):Promise<Row
     case 'feed':check(!r,'Use a feed cue during a take');return feed(s,b)
     case 'apply':check(!r,'Playlist pinned');s.settings.apply++;break
     case 'metric':setMetric(get([...s.profiles,...s.posts],b.ref),b.key,b);break
+    case 'preview':case 'promote':{
+      check(!r,'Stop the current take first')
+      const [old]=await q('SELECT t.state,s.* FROM take t JOIN scene s ON t.scene=s.id WHERE t.id=$1 AND t.project=$2',[b.id,p.id])
+      check(old,'Take unavailable',404)
+      const rows=candidates(old.baseline,old.state)
+      if(op==='preview')return {rows}
+      const next=promote(old.baseline,old.state,b.selected)
+      const uid=id()
+      // Promoted actions must not be fired a second time on replay.
+      const config={...old.config,queue:false,cues:old.config.cues.filter(c=>!b.selected.includes(c.id))}
+      timeline(next,config)
+      await q('INSERT INTO scene(id,project,title,config,baseline) VALUES($1,$2,$3,$4,$5)',[uid,p.id,str(b.title,100,true),config,next])
+      return {id:uid,count:b.selected.length}
+    }
+    case 'bulkArchive':{
+      check(!r&&Array.isArray(b.ids)&&b.ids.length>0&&b.ids.length<=100,'Select 1–100 records outside a take')
+      for(const ref of b.ids)await apply(q,p,u,{op:'archive',table:b.table,ref})
+      return {count:b.ids.length}
+    }
+    case 'visibility':{
+      check(!r&&['posts','comments','messages'].includes(b.table),'Stop the take before changing visibility')
+      get(s[b.table],b.ref).hidden=!!b.hidden;break
+    }
+    case 'pushTest':{
+      check(!r&&process.env.GOOGLE_APPLICATION_CREDENTIALS,'Configure native push outside a take')
+      const [d]=await q('SELECT s.hash,s.account FROM session s JOIN device d ON d.id=s.device WHERE d.id=$1 AND d.project=$2 AND NOT d.revoked AND s.push IS NOT NULL AND s.until_at>now()',[b.id,p.id])
+      check(d,'No registered phone session')
+      const alert=get(s.alerts,b.alert)
+      check(alert.to===d.account,'Use a notification for this profile')
+      await q("INSERT INTO delivery(id,account,session,status) VALUES($1,$2,$3,'queued') ON CONFLICT(id,session) DO UPDATE SET status='queued',created=now()",[alert.id,d.account,d.hash])
+      break
+    }
     case 'validate':{
       const cues=timeline(s,b.config)
       const manifest=await buildManifest(q,p.id,s,{...b.config,cues},now)
@@ -73,7 +106,9 @@ export async function apply(q:Query,p:Row,u:Row,b:Row,bytes?:Buffer):Promise<Row
       const config=b.config
       check(config&&typeof config==="object","Supply a preset")
       await checkMedia(q,p,u,config)
+      check(!JSON.stringify(config).match(/"(password|secret|token|access|credential|session|refreshToken|push|authorization)"\s*:/i),'Do not include credentials in a preset')
       config.cues=timeline(s,config)
+      if(config.queue)check(config.cues.length,'Add at least one cue')
       const uid=id()
       await q('INSERT INTO scene(id,project,title,config,baseline) VALUES($1,$2,$3,$4,$5)',[uid,p.id,str(b.title,100,true),config,snapshot(s)])
       return {id:uid}
@@ -83,9 +118,10 @@ export async function apply(q:Query,p:Row,u:Row,b:Row,bytes?:Buffer):Promise<Row
       const [scene]=await q('SELECT * FROM scene WHERE id=$1',[r?.scene||b.id])
       check(scene,'Select a scene')
       if(r){r.endedPhase=r.phase;r.phase='Reset';await archive(q,p)}
+      if(scene.config.queue)scene.baseline=snapshot(p.state)
       const {s:next,run}=prepare(scene,p.epoch,u.id)
       run.manifest=await buildManifest(q,p.id,next,run,now)
-      run.rehearsal=!!b.rehearsal
+      run.rehearsal=!!(b.rehearsal??r?.rehearsal)
       if(run.rehearsal){run.sound=false;run.haptic=false}
       p.workspace=p.state;p.state=next;p.epoch=run.epoch;p.run=run
       return {id:run.id,epoch:p.epoch}

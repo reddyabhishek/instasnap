@@ -166,3 +166,51 @@ test('AC30 import validation rejects invalid rows, credentials and case collisio
  assert.throws(()=>normalizeImport([{op:'profile',username:'a'},{op:'profile',username:'A'}]))
  assert.deepEqual(snapshot(s),original)
 })
+
+test('AC13/16/26 queue completion, identical cue IDs, dependent keyframes after scheduler delay',()=>{
+ const {config,run,b,post}=setup()
+ config.queue=true
+ const x=run([
+   {op:'animate',ref:post.id,key:'views',amount:'100',duration:1000,ms:0},
+   {op:'animate',ref:post.id,key:'views',amount:'200',duration:1000,ms:500},
+   {op:'comment',ref:post.id,author:b,text:'◇',ms:500}
+ ])
+ tick(x.s,x.run,3500)
+ assert.equal(value(metric(x.s.posts[0],'views')),'125')
+ assert.equal(x.s.comments[0].id,x.run.cues[2].id)
+ assert.equal(x.s.alerts[0].id,x.s.comments[0].id)
+ tick(x.s,x.run,4000)
+ assert.equal(x.run.phase,'Completed')
+ assert.equal(tick(x.s,x.run,5000),false)
+})
+test('AC18 prerequisites, optional observer, fresh bundle required after reset',()=>{
+ const {config,run,b,post,device}=setup()
+ const observer=id()
+ config.devices.push(observer);config.optional=[observer]
+ const x=run([{op:'comment',author:b,text:'□',ref:post.id,trigger:'refresh',match:'Home',allOf:[{type:'refresh',match:'Home'},{type:'open',match:post.id}]}])
+ trigger(x.run,'refresh','Home',2600);tick(x.s,x.run,2600);assert.equal(x.s.comments.length,0)
+ trigger(x.run,'open',post.id,2800);tick(x.s,x.run,2800);assert.equal(x.s.comments.length,1)
+ trigger(x.run,'open',post.id,3000);tick(x.s,x.run,3000);assert.equal(x.s.comments.length,1)
+ x.run.manifest={digest:'next'}
+ assert.equal(ready(x.run,[{...device,manifest:'old'}],3000).length,1)
+})
+test('AC21 promoted results are selective, silent, and leave both snapshots unchanged',async()=>{
+ const {promote}=await import('../packages/contracts/promotion.ts')
+ const {s,a,b,post}=setup(),take=structuredClone(s)
+ const c=social(take,b,{op:'comment',text:'◇',ref:post.id},100)
+ social(take,b,{op:'message',to:a,text:'□'},100)
+ const next=promote(s,take,[c.id])
+ assert.equal(next.comments.length,1);assert.equal(next.messages.length+next.alerts.length,0)
+ assert.equal(s.comments.length,0);assert.equal(take.messages.length,1)
+ assert.equal(value(metric(next.posts[0],'comments')),'1')
+})
+test('AC23 manifest includes pinned feed, prepared upload and private attachments only for assigned actor',async()=>{
+ const {requiredAssets}=await import('../services/api/preparation.ts')
+ const {s,a,b,c,config,post}=setup()
+ feed(s,{name:'Reels',entries:[{post:post.id}],publish:true})
+ const mail=id(),other=id(),prepared=id()
+ social(s,b,{op:'message',to:a,asset:mail},0)
+ social(s,b,{op:'message',to:c,asset:other},0)
+ social(s,c,{op:'publish',kind:'Post',assets:[id()]},0)
+ assert.deepEqual(requiredAssets(s,{...config,prepared},0),[post.assets[0],mail,prepared].sort())
+})

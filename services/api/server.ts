@@ -98,6 +98,8 @@ app.post(prefix+'/delivery',async(req:any)=>{
 app.post(prefix+'/heartbeat',async(req:any)=>{
   const u=await auth(req,false)
   const {push,...info}=req.body
+  for(const key of ['id','actor','revoked','credential','label','last'])delete info[key]
+  check(JSON.stringify(info).length<=16384,'Invalid heartbeat')
   if(push)await db.query('UPDATE session SET push=$1 WHERE hash=$2',[push,u.hash])
   await db.query('UPDATE device SET info=$1,last_seen=now() WHERE id=$2',[info,u.device])
   return {now:Date.now()}
@@ -170,9 +172,10 @@ for(const admin of [true,false]){
       const [prev]=await q('SELECT hash,result FROM mutation WHERE account=$1 AND key=$2',[u.id,key])
       if(prev)return replay(prev,hash)
       check(b.epoch===p.epoch,'Take changed. Refresh first.',409)
-      if(admin&&!['upload','chunk','complete','control','reset'].includes(b.op))check(String(b.expected_revision)===String(p.revision),'Updated elsewhere. Refresh revision '+p.revision,409)
+      if(admin&&!['upload','chunk','complete','control','reset','preview'].includes(b.op))check(String(b.expected_revision)===String(p.revision),'Updated elsewhere. Refresh revision '+p.revision,409)
       if(b.project)check(b.project===p.id,'Wrong project',409)
       if(b.take)check(b.take===p.run?.id,'Wrong take',409)
+      if(b.op==='reset')check(p.run,'No active take',409)
       if(b.op==='control')check(p.run&&p.run.id===b.take,'Wrong take',409)
       if(!admin){
         check(!p.run||p.run.target===u.id&&p.run.devices.includes(u.device),'Device not assigned to this take',403)
@@ -182,6 +185,7 @@ for(const admin of [true,false]){
       if(b.op==='import'&&b.dry)await q('SAVEPOINT preview')
       const count=p.state.alerts.length
       const result=await apply(q,p,u,b,bytes)
+      if(b.op==='preview')return result
       if(b.op==='import'&&b.dry){await q('ROLLBACK TO preview');return result}
       if(['upload','complete','chunk','retry','pair'].includes(b.op))await emit(q,p,b.op,u.id)
       else await persist(q,p,b.op,u.id)

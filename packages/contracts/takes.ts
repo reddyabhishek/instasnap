@@ -3,18 +3,37 @@ import type {Row,State} from './core.ts'
 
 export function timeline(s:State,scene:Row){
   const target=get(s.profiles,scene.target)
+  if(scene.route)check(['Home','Reels','Post','Profile','Thread','Messages','Search','Dark','Wall','Review'].includes(scene.route),'Unknown launch screen')
+  if(scene.route==='Review')check(scene.prepared,'Choose prepared media for Review')
+  if(scene.route==='Post')get(s.posts,scene.ref)
+  if(scene.route==='Thread')get(s.profiles,scene.ref)
+  if(scene.date!=null)check(Number.isSafeInteger(scene.date)&&Number.isFinite(new Date(scene.date).getTime()),'Invalid story clock')
+  for(const [k,min,max] of [['index',0,100000],['seek',0,1800000],['timeout',100,1800000],['bannerInterval',100,15000],['dwell',200,15000]] as const)
+    if(scene[k]!=null)check(Number.isInteger(scene[k])&&scene[k]>=min&&scene[k]<=max,'Invalid '+k)
+  for(const [slot,ref] of Object.entries(scene.slots||{}))check(ref,'Missing binding '+slot+' for '+scene.route)
+  if(scene.expect){
+    const post=scene.slots?.POST?get(s.posts,scene.slots.POST):null
+    for(const [key,n] of Object.entries(scene.expect)){
+      if(key==='answers'||key==='outgoing'){
+        const contact=scene.slots.CONTACT
+        const count=s.messages.filter(m=>!m.archived&&!m.hidden&&m.author===(key==='answers'?contact:target.id)&&m.to===(key==='answers'?target.id:contact)).length
+        check(count===Number(n),'Expected '+n+' '+key+' in thread')
+      }else check(post&&value(metric(post,key))===n,'Expected '+n+' '+key+' on POST')
+    }
+  }
   const cues:Row[]=scene.cues||[]
   check(Array.isArray(cues)&&cues.length<=1000,'Limit of 1,000 cues')
   const seen=new Set(),once=new Set()
   let prev=-100
   return cues.map((raw,i)=>{
+    check(raw&&typeof raw==='object'&&!Array.isArray(raw),'Invalid cue row')
     const c:Row={...raw,id:raw.id||id(),seq:i,trigger:raw.trigger||'time',ms:raw.ms??0}
     check(typeof c.id==='string'&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(c.id),'Invalid cue ID');check(!seen.has(c.id),'Repeated cue ID');seen.add(c.id)
     check(Number.isInteger(c.ms)&&c.ms>=0&&c.ms<=1800000&&(c.ms===prev||c.ms-prev>=100),'Offsets must be ordered and separated by 100 ms or tied')
     prev=c.ms
     check(['time','manual','publish','open','refresh'].includes(c.trigger),'Invalid trigger')
     check(['edge','comment','message','alert','counter','animate','feed','navigate','wall','presence'].includes(c.op),'Invalid cue')
-    if(c.trigger==='refresh')check(['Home','Reels','Search','Profile'].includes(c.match),'Choose a refresh surface')
+    if(c.trigger==='refresh')check(['Home','Reels','Search','Profile','Post'].includes(c.match),'Choose a refresh surface')
     if(c.trigger==='open')get([...s.posts,...s.profiles],c.match)
     if(c.trigger==='publish')check(scene.upload,'Enable first upload binding')
     if(c.op==='alert'&&c.ref&&c.ref!=='$upload')get(s.posts,c.ref)
@@ -70,6 +89,7 @@ export function ready(r:Row,devices:Row[],now:number){
   const errors:string[]=[]
   for(const uid of r.devices){
     const d=devices.find(d=>d.id===uid)
+    if(uid!==r.primary&&r.optional?.includes(uid)&&(!d||d.revoked||now-d.last>6000))continue
     const need=(ok:any,why:string)=>{if(!ok)errors.push(uid+' · '+why)}
     need(d&&!d.revoked&&now-d.last<=6000,'Device stale or revoked')
     need(d?.actor===r.target,'Wrong profile')
@@ -106,20 +126,22 @@ export function tick(s:State,r:Row,now:number){
   if(r.phase!=='Running'||now<r.start)return false
   const t=elapsed(r,now)
   let changed=false
-  function update(){
+  function update(time=t){
     for(const a of r.animations){
       const m=metric(get(a.profile?s.profiles:s.posts,a.ref),a.key)
-      const n=interpolate(a.from,a.amount,t-a.start,a.duration)
+      const n=interpolate(a.from,a.amount,time-a.start,a.duration)
       if(n!==m.scripted){changed=true;m.scripted=n;value(m)}
     }
-    r.animations=r.animations.filter(a=>a.start+a.duration>t)
+    r.animations=r.animations.filter(a=>a.start+a.duration>time)
   }
-  update()
-  for(const c of r.cues){
+  const dueAt=(c:Row)=>c.trigger==='time'&&!c.allOf?c.ms:r.pending[c.id]
+  const dueNow=r.cues.filter(c=>!r.done[c.id]&&dueAt(c)!=null&&dueAt(c)<=t).sort((a,b)=>dueAt(a)-dueAt(b)||a.seq-b.seq)
+  for(const c of dueNow){
     const due=c.trigger==='time'&&!c.allOf?c.ms:r.pending[c.id]
     if(r.done[c.id]||due==null||due>t)continue
     const ref=c.ref==='$upload'?r.bound:c.ref
     if(!ref&&c.ref==='$upload')continue
+    update(due)
     const at=story(r,now)
     switch(c.op){
       case 'feed':{const f=get(s.feeds,ref);s.settings.published[f.name]=ref;break}
@@ -158,7 +180,7 @@ export function control(s:State,r:Row,cmd:string,owner:string,now:number,devices
   }
   if(cmd==='fire'&&r.queue)check(now>=r.start&&r.cues.some(c=>c.trigger==='manual'&&!r.done[c.id]),'No manual cue available')
   if(cmd==='fire'){trigger(r,'manual','',now);tick(s,r,now);return}
-  if(r.phase==='Running')tick(s,r,now)
+  if(r.phase==='Running'&&cmd!=='cancel')tick(s,r,now)
   if(r.phase==='Completed'&&cmd!=='stop')return
   r.elapsed=elapsed(r,now)
   if(cmd==='start'||cmd==='resume')r.start=now+(cmd==='start'?2500:0)-r.elapsed
