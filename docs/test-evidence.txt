@@ -1,0 +1,36 @@
+Source configuration and acceptance matrix verified
+
+> instasnap-film@1.0.0 test
+> node --test tests/*.test.ts
+
+✔ OpenAPI covers command methods, chunk parameters and isolated admin endpoints (0.547875ms)
+✔ Empty templates contain no accounts or media, unbound configurations fail validation (5.583ms)
+✔ App identity, API level and permission boundaries (0.355666ms)
+✔ Empty boot, Unicode and case-insensitive uniqueness (11.141167ms)
+✔ AC02 feed duplicates have distinct identities, draft does not unpin (0.691792ms)
+✔ AC04/21 ten resets preserve exact baseline, recordings and earlier deltas (0.777125ms)
+✔ AC05 decimal precision, truncation, overrides, negative floor (0.104167ms)
+✔ AC06/12/31 history sorts, stays unanswered and is private (0.261084ms)
+✔ AC10/14 like retries, unlike, reply, mention dedup, share once (0.20525ms)
+✔ AC13/15/26 finite queue, serialize and replay after restart (8.129417ms)
+✔ AC16 logical clock pauses interpolation and cancel retains effects (0.350625ms)
+✔ AC18/19 explicit refresh steps and first publication binding (0.573ms)
+✔ AC22/23 replay guards, preflight and cue validation (0.2055ms)
+✔ AC29 unique view, expiry and frozen clock (0.157584ms)
+✔ AC09 carousel capacity, tags and unknown mentions (0.108416ms)
+✔ AC10 bookmarks are private, follows and reposts do not edit playlists (0.127709ms)
+✔ AC16 manual cue fires once and cancel does not erase earlier notifications (0.100917ms)
+✔ AC30 import validation rejects invalid rows, credentials and case collisions (1.312917ms)
+﹣ Fastify with embedded PostgreSQL, cookie and bearer flows, real media and take reset (0.310417ms) # SKIP
+﹣ PostgreSQL, API, FFmpeg and access boundaries (0.957125ms) # SKIP
+✔ FFmpeg worker verifies neutral sources, trim, audio, poster and fallback (397.672417ms)
+✔ salted credentials and exact sign-in comparison (106.555542ms)
+✔ AC27 interrupted multi-chunk source, corruption, checksum and reassembly (51.284958ms)
+ℹ tests 23
+ℹ suites 0
+ℹ pass 21
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 2
+ℹ todo 0
+ℹ duration_ms 534.604791

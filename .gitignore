@@ -26,3 +26,9 @@ docs/private/
 *.mov
 *.sqlite
 *.dump
+*.tfstate*
+.terraform/
+*.tfvars
+*service-account*.json
+firebase-*.json
+apps/android/app/src/*/res/values/firebase.xml

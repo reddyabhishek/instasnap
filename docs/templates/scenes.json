@@ -1,0 +1,160 @@
+[
+  {
+    "title": "Opening capture",
+    "config": {
+      "route": "Home",
+      "target": null,
+      "primary": null,
+      "devices": [],
+      "slots": {
+        "ACTOR": null
+      },
+      "upload": false,
+      "camera": true,
+      "cues": []
+    },
+    "expect": {}
+  },
+  {
+    "title": "Low-attention metrics",
+    "config": {
+      "route": "Post",
+      "target": null,
+      "primary": null,
+      "devices": [],
+      "slots": {
+        "ACTOR": null,
+        "POST": null
+      },
+      "upload": false,
+      "camera": false,
+      "cues": []
+    },
+    "expect": {
+      "views": "40",
+      "likes": "5",
+      "comments": "1"
+    }
+  },
+  {
+    "title": "Profile and unanswered thread",
+    "config": {
+      "route": "Thread",
+      "target": null,
+      "primary": null,
+      "devices": [],
+      "slots": {
+        "ACTOR": null,
+        "CONTACT": null
+      },
+      "upload": false,
+      "camera": false,
+      "cues": []
+    },
+    "expect": {
+      "outgoing": 5,
+      "answers": 0
+    }
+  },
+  {
+    "title": "Popular challenge discovery",
+    "config": {
+      "route": "Reels",
+      "target": null,
+      "primary": null,
+      "devices": [],
+      "slots": {
+        "ACTOR": null,
+        "POST": null
+      },
+      "upload": false,
+      "camera": false,
+      "cues": []
+    },
+    "expect": {
+      "views": "2100000"
+    }
+  },
+  {
+    "title": "Daily upload",
+    "config": {
+      "route": "Home",
+      "target": null,
+      "primary": null,
+      "devices": [],
+      "slots": {
+        "ACTOR": null
+      },
+      "upload": true,
+      "camera": true,
+      "cues": []
+    },
+    "expect": {}
+  },
+  {
+    "title": "Overnight notification rise",
+    "config": {
+      "route": "Dark",
+      "target": null,
+      "primary": null,
+      "devices": [],
+      "slots": {
+        "ACTOR": null,
+        "POST": null
+      },
+      "upload": false,
+      "camera": false,
+      "cues": []
+    },
+    "expect": {}
+  },
+  {
+    "title": "Refresh growth",
+    "config": {
+      "route": "Post",
+      "target": null,
+      "primary": null,
+      "devices": [],
+      "slots": {
+        "ACTOR": null,
+        "POST": null
+      },
+      "upload": false,
+      "camera": false,
+      "cues": []
+    },
+    "expect": {}
+  },
+  {
+    "title": "Daily browsing",
+    "config": {
+      "route": "Home",
+      "target": null,
+      "primary": null,
+      "devices": [],
+      "slots": {
+        "ACTOR": null
+      },
+      "upload": false,
+      "camera": false,
+      "cues": []
+    },
+    "expect": {}
+  },
+  {
+    "title": "Alternate creator recording",
+    "config": {
+      "route": "Home",
+      "target": null,
+      "primary": null,
+      "devices": [],
+      "slots": {
+        "ACTOR": null
+      },
+      "upload": false,
+      "camera": true,
+      "cues": []
+    },
+    "expect": {}
+  }
+]

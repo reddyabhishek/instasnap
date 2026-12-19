@@ -1,0 +1,7 @@
+# Backup and recovery
+
+Stop and archive the active take. Confirm no transfers or transcodes are running. With the local Compose deployment active, run bash scripts/backup. This pauses writers, creates a PostgreSQL custom dump, archives the media volume, writes SHA256SUMS and restarts services on exit. Copy the entire timestamped .private/backups directory to encrypted storage. Keep another encrypted backup of .private/signing and the set CA separately. The dump includes credential hashes, private conversations and device state. Treat it as confidential.
+
+To verify, run bash scripts/restore .private/backups/TIMESTAMP on a machine with the same image and Compose environment. The script validates both checksums, creates an isolated project and unused volumes, restores the dump and media, revokes restored sessions and checks all ready file hashes. It prints the separate project name. Record that name. Do not remove original volumes.
+
+Stop the live application before exposing the restored stack on the same ports. Run docker compose --env-file .private/env -p RESTORE_PROJECT up -d --no-build db api media scheduler with ORIGIN set for the test host. Log in, inspect message history and originals and pair a rehearsal phone for a short run. Device bindings in earlier presets must be copied to new presets for replacement phones. Record results, stop this stack and resume the previous one if verification fails. S3-based backup and restoration need additional verification before cloud use.

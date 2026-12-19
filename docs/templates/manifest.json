@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "exampleOnly": true,
+  "assets": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "versions": {
+        "source": {
+          "sha": null,
+          "size": null,
+          "type": "application/octet-stream"
+        },
+        "play": {
+          "sha": null,
+          "size": null,
+          "type": "video/mp4"
+        },
+        "poster": {
+          "sha": null,
+          "size": null,
+          "type": "image/jpeg"
+        }
+      }
+    }
+  ]
+}

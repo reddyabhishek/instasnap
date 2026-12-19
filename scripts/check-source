@@ -1,0 +1,22 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PATH="/opt/homebrew/opt/node@24/bin:$PATH"
+for file in scripts/* infra/{deploy.sh,activate}; do
+  case "$file" in *.mjs) node --check "$file";; *) bash -n "$file";; esac
+done
+for file in services/*/*.ts packages/*/*.ts tests/*.ts apps/admin/*.ts; do node --check "$file"; done
+python3 - <<'PY'
+from pathlib import Path
+import json,xml.etree.ElementTree as xml
+for directory in ('apps/android/app/src','packages','docs'):
+    for path in Path(directory).rglob('*'):
+        if path.suffix=='.xml':xml.parse(path)
+        if path.suffix=='.json':json.loads(path.read_text())
+if Path('InstaSnap_PRD.md').is_file():
+    assert Path('docs/PRD.md').read_bytes()==Path('InstaSnap_PRD.md').read_bytes()
+for file in ('docs/requirements-traceability.md','docs/acceptance-results.md'):
+    assert all('|AC%02d|'%n in Path(file).read_text() for n in range(1,41))
+print('Source configuration and acceptance matrix verified')
+PY
+npm test
