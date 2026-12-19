@@ -1,0 +1,13 @@
+#!/bin/bash
+set -euo pipefail
+sdk="${ANDROID_HOME:?Set ANDROID_HOME to the installed SDK}"
+if [[ ! -f "$sdk/platforms/android-37.0/android.jar" || ! -x "$sdk/build-tools/36.0.0/apksigner" ]]; then
+  manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+  if [[ ! -x "$manager" ]]; then
+    manager="$(find "$sdk/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)"
+  fi
+  test -x "$manager"
+  "$manager" --sdk_root="$sdk" 'platforms;android-37.0' 'build-tools;36.0.0'
+fi
+test -f "$sdk/platforms/android-37.0/android.jar"
+test -x "$sdk/build-tools/36.0.0/apksigner"
