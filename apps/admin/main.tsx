@@ -135,9 +135,23 @@ function Manager({page,d,save,msg,load}:any){
  if(page===7)return <><section>{f('label','Device label')}<button className="primary" onClick={()=>apply('pair')}>Generate pairing code</button></section>{devices}<h2>Native delivery</h2><Grid columns={['ID','State','UTC']} rows={(d.delivery||[]).map(a=>[a.id,a.status,a.created])}/></>
  if(page===8){
   async function importFile(dry:boolean){try{const body=x.csv?null:JSON.parse(x.content);if(!x.csv&&body?.schema!==1)throw Error('Expected schema 1');await save({op:'import',dry,...(x.csv?{csv:x.content}:{items:body.items})})}catch(e){msg(String(e))}}
-  return <section><h2>Metadata</h2><input type="file" accept=".csv,.json" onChange={async e=>{const file=e.target.files?.[0];if(file)set({content:await file.text(),csv:file.name.endsWith('.csv')})}}/>
+  async function restore(dry:boolean){
+    if(!x.bundle)return
+    try{
+      const r=await api('/admin/bundle?dry='+(dry?'1':'0'),x.bundle,{'Content-Type':'application/x-tar','Idempotency-Key':x.importId})
+      msg((dry?'Verified':'Restored')+' · '+r.profiles+' profiles · '+r.assets+' assets · '+r.takes+' takes')
+      set(dry?{...x,verified:true}:{})
+      await load()
+    }catch(e){msg(String(e))}
+  }
+  return <>{d.role==='owner'&&<section><h2>Portable project</h2>
+  <p>Stop the take and finish all uploads before export. Restore to an empty server, set new actor passwords and pair devices again.</p>
+  <a href="/api/v1/admin/bundle" download>Download project with originals and derivatives</a>
+  <label>Project archive<input type="file" accept=".tar" onChange={e=>set({bundle:e.target.files?.[0],importId:id()})}/></label>
+  <footer><button disabled={!x.bundle} onClick={()=>restore(true)}>Verify archive</button><button disabled={!x.verified} onClick={()=>restore(false)}>Restore project</button></footer></section>}
+  <section><h2>Metadata</h2><input type="file" accept=".csv,.json" onChange={async e=>{const file=e.target.files?.[0];if(file)set({content:await file.text(),csv:file.name.endsWith('.csv')})}}/>
   <footer><button onClick={()=>importFile(true)}>Dry run</button><button onClick={()=>importFile(false)}>Import</button><button onClick={()=>api('/admin/export').then(v=>download(v,'project.json')).catch(e=>msg(String(e)))}>Export project</button></footer>
-  {['profiles','posts','messages','comments','feeds','cues'].map(k=><a key={k} href={'/templates/'+k+'.csv'} download>{k}.csv </a>)}</section>
+  {['profiles','posts','messages','comments','feeds','cues'].map(k=><a key={k} href={'/templates/'+k+'.csv'} download>{k}.csv </a>)}</section></>
  }
  if(page===9)return <>{query}<button onClick={async()=>{try{const rows=await api('/admin/history?limit=100&before='+(extra.items?.at(-1)?.seq||d.audit.at(-1)?.seq));more({items:[...extra.items||[],...rows.items]})}catch(e){msg(String(e))}}}>Load older events</button><Grid columns={['Sequence','UTC','Epoch','Account','Action']} rows={[...d.audit,...extra.items||[]].filter(find).map(a=>[a.seq,a.created,a.epoch,a.actor,a.type])}/><h2>Reports</h2><pre>{JSON.stringify(s.reports,null,2)}</pre></>
  return <><section><h2>Project time</h2><p>{s.settings.zone}</p>{f('zone','Time zone')}<button onClick={()=>apply('settings')}>Save zone</button></section><section><h2>Administrators</h2><div className="form">{f('login','Login')}{f('password','Password',null,'password')}{f('role','Role',['owner','operator','viewer'])}</div><button onClick={()=>apply('account')}>Add administrator</button></section>

@@ -105,12 +105,12 @@ export function search(s:State,q:string){
 export function social(s:State,actor:string,b:Row,now:number,options:Row={}):Row{
   const who=get(s.profiles,actor), at=options.history?b.at??now:now
   check(Number.isSafeInteger(at)&&Number.isFinite(new Date(at).getTime()),'Invalid story date')
-  const stamp=()=>({id:id(),author:actor,at,created:Date.now()})
+  const stamp=()=>({id:options.cue||id(),author:actor,at,created:Date.now()})
   const sent=new Set<string>()
   function notify(to:string,type:string,ref:string,text=''){
     if(to===actor||options.silent||sent.has(to))return
     get(s.profiles,to);sent.add(to)
-    s.alerts.push({...stamp(),to,type,ref,text,read:false,cue:options.cue})
+    s.alerts.push({...stamp(),id:options.cue&&to===options.recipient?options.cue:id(),to,type,ref,text,read:false,cue:options.cue})
   }
   function mentions(text:string,ref:string,tags:string[]=[]){
     const names=[...text.matchAll(/@([a-z0-9_.]{1,30})/gi)].map(x=>x[1].toLowerCase())
@@ -141,7 +141,7 @@ export function social(s:State,actor:string,b:Row,now:number,options:Row={}):Row
     case 'comment':{
       const p=post(),parent=b.parent?get(s.comments,b.parent):null
       check(!parent||(!parent.parent&&parent.ref===p.id),'One reply level only')
-      const c={...stamp(),text:str(b.text,2200,true),ref:p.id,parent:parent?.id}
+      const c={...stamp(),text:str(b.text,2200,true),ref:p.id,parent:parent?.id,pinned:!!(options.admin&&b.pinned),position:options.admin?Number(b.position||0):0}
       s.comments.push(c);bump(p,'comments',1)
       notify(parent?.author||p.author,parent?'reply':'comment',c.id,c.text);mentions(c.text,c.id)
       return c

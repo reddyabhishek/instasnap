@@ -85,7 +85,9 @@ test('Fastify with embedded PostgreSQL, cookie and bearer flows, real media and 
  const run=await admin({op:'prepare',id:scene.id})
  epoch=run.epoch
  await admin({op:'control',cmd:'arm',take:run.id},422)
- await request('/heartbeat',{epoch,cached:true,foreground:true,free:5000000000,build:1,uncertainty:5},200,actor)
+ const bundle=(await request('/sync',undefined,200,actor)).run.manifest
+ assert.equal(bundle.files.length,3)
+ await request('/heartbeat',{epoch,manifest:bundle.digest,cached:true,foreground:true,free:5000000000,build:1,uncertainty:5},200,actor)
  await admin({op:'control',cmd:'arm',take:run.id})
  await admin({op:'control',cmd:'start',take:run.id})
  const resetKey=randomUUID(),body={op:'reset',epoch}
@@ -98,4 +100,36 @@ test('Fastify with embedded PostgreSQL, cookie and bearer flows, real media and 
  await admin({op:'revoke',id:device.id})
  await request('/sync',undefined,401,actor)
  assert.equal((await request('/admin/export')).takes.length,2)
+ const exported=await app.inject({url:'/api/v1/admin/bundle',headers:{cookie}})
+ assert.equal(exported.statusCode,200)
+ const archive=exported.rawPayload
+ assert.ok(!archive.includes(pass)&&!archive.includes(device.key)&&!archive.includes(actor))
+ async function restore(payload:Buffer,dry:boolean,key:string=randomUUID()){
+   return app.inject({url:'/api/v1/admin/bundle?dry='+(dry?1:0),method:'POST',headers:{'content-type':'application/x-tar','x-instasnap':'1','idempotency-key':key,cookie},payload})
+ }
+ const bad=Buffer.from(archive),offset=bad.indexOf(bytes)
+ assert.ok(offset>0);bad[offset]^=1
+ assert.equal((await restore(bad,true)).statusCode,422)
+ const preview=await restore(archive,true)
+ assert.equal(preview.statusCode,200,preview.body)
+ assert.equal(preview.json().takes,2)
+ assert.equal((await restore(archive,false)).statusCode,409)
+ const clean=new PGlite()
+ const cleanQuery=(sql:string,values:any[]=[])=>clean.query(sql,values)
+ Object.assign(db,{query:cleanQuery,connect:async()=>({query:cleanQuery,release(){}})})
+ await clean.exec(await readFile('services/api/migrations/001.sql','utf8'))
+ await clean.exec("INSERT INTO project(state) VALUES ('"+JSON.stringify(empty())+"')")
+ await cleanQuery("INSERT INTO account(project,login,secret,role) SELECT id,'newowner',$1,'owner' FROM project",[await password(pass)])
+ await request('/login',{login:'newowner',password:pass})
+ const {rename}=await import('node:fs/promises')
+ await rename(join(temp,asset.id),join(temp,'old'))
+ const importId=randomUUID()
+ const restored=await restore(archive,false,importId)
+ assert.equal(restored.statusCode,200,restored.body)
+ assert.deepEqual((await restore(archive,false,importId)).json(),restored.json())
+ const next=await request('/admin/sync')
+ assert.equal(next.devices.length,0);assert.equal(next.takes.length,2)
+ assert.equal(next.state.posts[0].id,item.id);assert.equal(next.state.feeds[0].entries[0].post,item.id)
+ assert.equal(sha(await readFile(join(temp,asset.id,'source'))),asset.sha)
+ await clean.close()
 })

@@ -57,3 +57,8 @@ export async function stream(req:any,reply:any,a:Row,name:string){
   if(name==='source')reply.header('Content-Disposition','attachment; filename="'+a.id+'"')
   return reply.send(s3?(await s3.send(new GetObjectCommand({Bucket:bucket,Key:a.id+'/'+name,Range:range}))).Body:createReadStream(pathFor(a.id,name),{start,end}))
 }
+
+export async function versionStream(uid:string,name:string){
+  if(!s3)return createReadStream(pathFor(uid,name))
+  return (await s3.send(new GetObjectCommand({Bucket:bucket,Key:uid+'/'+name}))).Body as import('node:stream').Readable
+}

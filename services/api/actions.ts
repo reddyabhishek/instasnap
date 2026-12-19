@@ -4,6 +4,7 @@ import {control,prepare,snapshot,story,timeline,trigger} from '../../packages/co
 import type {Row,State} from '../../packages/contracts/core.ts'
 import {devices,password,sha,token} from './db.ts'
 import type {Query} from './db.ts'
+import {buildManifest} from './preparation.ts'
 import {upload} from './media.ts'
 import {parse} from 'csv-parse/sync'
 const actorOps=['edge','editPost','editComment','archive','report','share','message','read','publish','comment','profile','open','refresh','upload','complete','chunk']
@@ -24,6 +25,8 @@ async function checkMedia(q:Query,p:Row,u:Row,b:Row){
 }
 async function archive(q:Query,p:Row){
   const r=p.run
+  r.acknowledgements=(await devices(q)).filter(d=>r.devices.includes(d.id)&&d.epoch===r.epoch)
+    .map(({id,cursor,manifest,last,presented,review})=>({id,cursor,manifest,last,presented,review}))
   await q('INSERT INTO take VALUES($1,$2,$3,$4,$5,$6,now())',[r.id,p.id,r.scene,p.epoch,r,p.state])
   p.state=p.workspace;p.workspace=null;p.run=null
 }
@@ -60,7 +63,11 @@ export async function apply(q:Query,p:Row,u:Row,b:Row,bytes?:Buffer):Promise<Row
     case 'feed':check(!r,'Use a feed cue during a take');return feed(s,b)
     case 'apply':check(!r,'Playlist pinned');s.settings.apply++;break
     case 'metric':setMetric(get([...s.profiles,...s.posts],b.ref),b.key,b);break
-    case 'validate':return {count:timeline(s,b.config).length}
+    case 'validate':{
+      const cues=timeline(s,b.config)
+      const manifest=await buildManifest(q,p.id,s,{...b.config,cues},now)
+      return {count:cues.length,bytes:manifest.bytes,duration:Math.max(0,...cues.map(c=>c.ms+(c.duration||0)))}
+    }
     case 'scene':{
       check(!r,'Stop the current take')
       const config=b.config
@@ -75,13 +82,18 @@ export async function apply(q:Query,p:Row,u:Row,b:Row,bytes?:Buffer):Promise<Row
       check(!r||op==='reset'&&r.owner===u.id,'Stop the current take or use its operator')
       const [scene]=await q('SELECT * FROM scene WHERE id=$1',[r?.scene||b.id])
       check(scene,'Select a scene')
-      if(r)await archive(q,p)
+      if(r){r.endedPhase=r.phase;r.phase='Reset';await archive(q,p)}
       const {s:next,run}=prepare(scene,p.epoch,u.id)
+      run.manifest=await buildManifest(q,p.id,next,run,now)
+      run.rehearsal=!!b.rehearsal
+      if(run.rehearsal){run.sound=false;run.haptic=false}
       p.workspace=p.state;p.state=next;p.epoch=run.epoch;p.run=run
       return {id:run.id,epoch:p.epoch}
     }
     case 'control':{
+      const before=s.events.length
       control(s,r,b.cmd,u.id,now,await devices(q))
+      for(const e of s.events.slice(before))await q('INSERT INTO effect(take,cue) VALUES($1,$2)',[r.id,e.id])
       if(b.cmd==='stop'){await archive(q,p);p.epoch++}
       break
     }
@@ -104,7 +116,7 @@ export async function apply(q:Query,p:Row,u:Row,b:Row,bytes?:Buffer):Promise<Row
       }
       const actor=admin?b.author||s.profiles.find(x=>!x.archived)?.id:u.id
       const result=social(s,actor,b,story(r,now),{admin,session:u.sessionId,take:!!r,views:r?.views,silent:admin&&b.silent,history:admin&&b.history})
-      if(op==='publish')trigger(r,'publish',result.id,now,actor)
+      if(op==='publish'&&!admin)trigger(r,'publish',result.id,now,actor)
       return {id:result.id}
     }
   }

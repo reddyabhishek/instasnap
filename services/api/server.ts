@@ -1,3 +1,4 @@
+import {exportBundle,importBundle} from './portable.ts'
 import Fastify from 'fastify'
 import cookie from '@fastify/cookie'
 import ws from '@fastify/websocket'
@@ -128,6 +129,10 @@ for(const admin of [true,false]){
       const assigned=p.run?.target===u.id&&p.run.devices.includes(u.device)
       check(admin||!p.run||assigned,'Device not assigned to this take',403)
       const run=admin||assigned?p.run:null
+      if(!admin&&run){
+        run.playlists=p.state.feeds.filter(f=>!f.draft&&run.cues.some(c=>c.op==='feed'&&c.ref===f.id))
+        delete run.owner
+      }
       const versions:Row={}
       if(!admin&&!p.run)for(const name of ['Home','Reels','Stories','Search'])if(req.query[name])versions[name]=req.query[name]
       const state=admin?p.state:visible(p.state,u.id,at,versions)
@@ -165,7 +170,9 @@ for(const admin of [true,false]){
       const [prev]=await q('SELECT hash,result FROM mutation WHERE account=$1 AND key=$2',[u.id,key])
       if(prev)return replay(prev,hash)
       check(b.epoch===p.epoch,'Take changed. Refresh first.',409)
-      if(admin&&!['upload','chunk','complete','control','reset'].includes(b.op))check(String(b.expected_revision)===p.revision,'Updated elsewhere. Refresh revision '+p.revision,409)
+      if(admin&&!['upload','chunk','complete','control','reset'].includes(b.op))check(String(b.expected_revision)===String(p.revision),'Updated elsewhere. Refresh revision '+p.revision,409)
+      if(b.project)check(b.project===p.id,'Wrong project',409)
+      if(b.take)check(b.take===p.run?.id,'Wrong take',409)
       if(b.op==='control')check(p.run&&p.run.id===b.take,'Wrong take',409)
       if(!admin){
         check(!p.run||p.run.target===u.id&&p.run.devices.includes(u.device),'Device not assigned to this take',403)
@@ -194,6 +201,15 @@ app.get(prefix+'/admin/history',async(req:any)=>{
   check(/^\d{1,19}$/.test(before),'Invalid cursor')
   const {rows}=await db.query('SELECT seq,actor,type,created,epoch FROM outbox WHERE project=$1 AND seq<$2 ORDER BY seq DESC LIMIT $3',[u.project,before,limit])
   return {items:rows,next:rows.length===limit?rows.at(-1).seq:null}
+})
+app.addContentTypeParser('application/x-tar',(_,stream,done)=>done(null,stream))
+app.get(prefix+'/admin/bundle',async(req:any,reply)=>{
+  const bundle=await exportBundle(await auth(req,true),req.query.take)
+  return reply.type('application/x-tar').header('Content-Disposition','attachment; filename="instasnap-'+(req.query.take?'take':'project')+'.tar"').send(bundle)
+})
+app.post(prefix+'/admin/bundle',async(req:any)=>{
+  check(req.headers['content-type']==='application/x-tar','Supply a project archive')
+  return importBundle(await auth(req,true),req.body,req.query.dry==='1',req.headers['idempotency-key'])
 })
 app.get(prefix+'/admin/export',async(req:any)=>{
   const u=await auth(req,true);check(u.role==='owner','Owner required',403)
