@@ -1,0 +1,32 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PATH="/opt/homebrew/opt/node@24/bin:$PATH"
+if [[ -d /opt/homebrew/opt/openjdk@21 ]]; then export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home; fi
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+export GRADLE_USER_HOME="${GRADLE_USER_HOME:-$PWD/.private/gradle}"
+[[ -f "$ANDROID_HOME/platforms/android-37/android.jar" ]] || { echo 'Install Android SDK platform 37 using scripts/mac-setup'; exit 1; }
+version=9.4.1
+tool="$PWD/.private/gradle-$version/bin/gradle"
+if [[ ! -x "$tool" ]]; then
+  mkdir -p .private
+  file="gradle-$version-bin.zip"
+  url="https://services.gradle.org/distributions/$file"
+  curl -fLsS "$url" -o ".private/$file"
+  expected="$(curl -fLsS "$url.sha256")"
+  test "$(shasum -a 256 ".private/$file" | cut -d' ' -f1)" = "$expected"
+  unzip -qo ".private/$file" -d .private
+fi
+if [[ "${1:-}" = release ]]; then
+  test -f apps/android/app/src/set/res/raw/set_ca.crt || { echo 'Run bash scripts/cert HOST before releasing the set variant'; exit 1; }
+  bash scripts/signing-key
+  "$tool" -p apps/android --write-locks test assembleCloudRelease assembleSetRelease
+  for variant in cloud set; do
+    apk="apps/android/app/build/outputs/apk/$variant/release/app-$variant-release.apk"
+    "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk"
+    shasum -a 256 "$apk"
+  done
+  node scripts/manifest.mjs
+else
+  "$tool" -p apps/android "$@"
+fi

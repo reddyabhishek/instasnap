@@ -1,0 +1,31 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+repo=reddyabhishek/instasnap
+test "$(gh api user --jq .login)" = reddyabhishek
+test "$(gh repo view "$repo" --json visibility --jq .visibility)" = PUBLIC
+if [[ ! -d .git ]]; then
+  git init -b main
+  if [[ -f artifacts/instasnap.bundle ]]; then
+    git fetch artifacts/instasnap.bundle main
+    git reset --mixed FETCH_HEAD
+  fi
+fi
+git remote get-url origin >/dev/null 2>&1 || git remote add origin "https://github.com/$repo.git"
+test "$(git remote get-url origin)" = "https://github.com/$repo.git"
+git config --local user.name reddyabhishek
+git config --local user.email "$(gh api user --jq .id)+reddyabhishek@users.noreply.github.com"
+git fetch origin
+if [[ "${1:-}" = push ]]; then
+  if git show-ref --verify --quiet refs/remotes/origin/main && ! git merge-base --is-ancestor origin/main HEAD; then
+    echo 'Existing remote changes found. Review git log --all before merging.'; exit 1
+  fi
+  git rev-parse --verify HEAD >/dev/null
+  git add -- package-lock.json 2>/dev/null || true
+  git add -- apps/android/app/gradle.lockfile 2>/dev/null || true
+  if ! git diff --cached --quiet; then
+    if git diff --cached --name-only | grep -Ev '^(package-lock.json|apps/android/app/gradle.lockfile)$'; then echo 'Review staged edits first'; exit 1; fi
+    git commit -m 'Lock verified build dependencies'
+  fi
+  git push -u origin main
+fi

@@ -1,0 +1,15 @@
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!packages/
+!packages/**
+!services/
+!services/**
+!apps/
+apps/*
+!apps/admin/
+!apps/admin/**
+apps/admin/dist
+**/node_modules
+**/.env*

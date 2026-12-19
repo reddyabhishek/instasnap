@@ -1,0 +1,28 @@
+name: Deploy approved digest
+on:
+  workflow_dispatch:
+    inputs:
+      image:
+        required: true
+        type: string
+        description: Approved ECR image with SHA-256 digest
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    environment: production
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - uses: aws-actions/configure-aws-credentials@b47578312673ae6fa5b5096b330d9fbac3d116df
+        with:
+          role-to-assume: ${{ secrets.DEPLOY_ROLE }}
+          aws-region: ap-south-1
+      - name: Request managed deployment
+        env:
+          APP_IMAGE: ${{ inputs.image }}
+          INSTANCE_ID: ${{ vars.INSTANCE_ID }}
+        run: bash infra/deploy.sh

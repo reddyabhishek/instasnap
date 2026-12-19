@@ -1,0 +1,63 @@
+name: instasnap
+x-runtime: &runtime
+  image: ${APP_IMAGE:-instasnap:1.0.0}
+  restart: unless-stopped
+  init: true
+  environment:
+    DATABASE_URL: postgres://film:${POSTGRES_PASSWORD:?missing database password}@db:5432/film
+    ORIGIN: ${ORIGIN:-http://localhost:8080}
+    MEDIA_BUCKET: ${MEDIA_BUCKET:-}
+    AWS_REGION: ap-south-1
+  volumes: ["media:/media-store"]
+  security_opt: ["no-new-privileges:true"]
+services:
+  db:
+    image: postgres:17.8-bookworm
+    environment:
+      POSTGRES_USER: film
+      POSTGRES_DB: film
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    restart: unless-stopped
+    volumes: ["data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U film"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  api:
+    <<: *runtime
+    build: .
+    ports: ["127.0.0.1:8080:8080"]
+    command: ["sh","-c","node services/api/migrate.ts && exec node services/api/server.ts"]
+    depends_on:
+      db: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://localhost:8080/api/v1/health').then(r=>process.exit(+!r.ok))"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+  media:
+    <<: *runtime
+    command: ["node","services/worker/jobs.ts"]
+    cpus: 1.0
+    mem_limit: 1500m
+    depends_on:
+      api: { condition: service_healthy }
+  scheduler:
+    <<: *runtime
+    command: ["node","services/worker/clock.ts"]
+    depends_on:
+      api: { condition: service_healthy }
+  caddy:
+    profiles: [set]
+    image: caddy:2.10.2-alpine
+    restart: unless-stopped
+    ports: ["443:443"]
+    volumes:
+      - ./infra/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./.private/tls/server.crt:/etc/tls/server.crt:ro
+      - ./.private/tls/server.key:/etc/tls/server.key:ro
+    depends_on: [api]
+volumes:
+  data: {}
+  media: {}

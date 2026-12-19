@@ -1,0 +1,15 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+backup_dir=".private/backups/$(date -u +%Y%m%dT%H%M%SZ)"
+mkdir -p .private/backups
+mkdir "$backup_dir"
+compose_run(){ docker compose --env-file .private/env "$@"; }
+test "$(compose_run exec -T db psql -U film -Atc 'select count(*) from project where run is not null')" = 0 || { echo 'Stop the take first';exit 1; }
+compose_run stop scheduler media api
+trap 'compose_run start api media scheduler' EXIT
+compose_run exec -T db pg_dump -U film -Fc film > "$backup_dir/db.dump"
+compose_run run --rm --no-deps -T api tar -C /media-store -cf - . > "$backup_dir/media.tar"
+(cd "$backup_dir" && shasum -a 256 db.dump media.tar > SHA256SUMS)
+echo "$backup_dir"

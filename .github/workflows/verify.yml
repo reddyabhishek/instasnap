@@ -1,0 +1,61 @@
+name: Verify
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  service:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17.8-bookworm
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["127.0.0.1:5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      PGUSER: postgres
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: {node-version-file: .nvmrc}
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg postgresql-client
+      - run: if test -f package-lock.json; then npm ci; else npm install; fi
+      - run: npx playwright install --with-deps chromium
+      - run: bash scripts/test-connected
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with: {name: admin-fixture, path: artifacts/admin}
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - run: sdkmanager "platforms;android-37" "build-tools;36.0.0"
+      - run: JAVA_HOME="$JAVA_HOME_17_X64" bash scripts/android lintCloudDebug test assembleCloudDebug assembleSetDebug
+  release:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [service, android]
+    runs-on: ubuntu-24.04
+    environment: signing
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - run: sdkmanager "platforms;android-37" "build-tools;36.0.0"
+      - name: Private signing
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -eu
+          umask 077
+          test -n "$KEYSTORE" && test -n "$PASSWORD" || exit 1
+          export SIGNING_DIR="$RUNNER_TEMP/film"
+          mkdir "$SIGNING_DIR"
+          trap 'rm -f "$SIGNING_DIR/film.p12" "$SIGNING_DIR/password"' EXIT
+          printf %s "$KEYSTORE" | base64 --decode > "$SIGNING_DIR/film.p12"
+          printf %s "$PASSWORD" > "$SIGNING_DIR/password"
+          bash scripts/android assembleCloudRelease
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify apps/android/app/build/outputs/apk/cloud/release/app-cloud-release.apk
+          shasum -a 256 apps/android/app/build/outputs/apk/cloud/release/app-cloud-release.apk

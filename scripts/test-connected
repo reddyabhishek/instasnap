@@ -1,0 +1,26 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export npm_config_cache="$PWD/.private/npm"
+export PATH="/opt/homebrew/opt/node@24/bin:/opt/homebrew/opt/postgresql@17/bin:/opt/homebrew/opt/libpq/bin:$PATH"
+for tool in psql createdb ffmpeg ffprobe node; do command -v "$tool" >/dev/null || { echo "Missing $tool"; exit 1; }; done
+export NODE_ENV=test PGHOST=127.0.0.1
+export PGUSER="${PGUSER:-$(whoami)}"
+prefix="instasnap_test_$(openssl rand -hex 8)"
+export TEST_DATABASE_URL="postgres://127.0.0.1:${PGPORT:-5432}/$prefix"
+export TEST_ORIGIN=http://127.0.0.1:18190
+export TEST_LOGIN="test_$(openssl rand -hex 6)"
+export TEST_PASSWORD="$(openssl rand -hex 16)"
+export DATABASE_URL="${TEST_DATABASE_URL}_ui" ORIGIN="$TEST_ORIGIN" PORT=18190 MEDIA_DIR="$PWD/artifacts/$prefix"
+unset MEDIA_BUCKET GOOGLE_APPLICATION_CREDENTIALS
+npm run check
+npm run build
+createdb "$prefix"
+createdb "${prefix}_ui"
+trap 'if [[ -n "${pid:-}" ]]; then kill "$pid" || true; wait "$pid" || true; fi; dropdb "$prefix"; dropdb "${prefix}_ui"' EXIT
+npm test
+printf '%s' "$TEST_PASSWORD" | node services/api/migrate.ts owner "$TEST_LOGIN"
+node services/api/server.ts &
+pid=$!
+for i in {1..30}; do curl -fsS "$TEST_ORIGIN/api/v1/health" && break; sleep 1; done
+npm run browser

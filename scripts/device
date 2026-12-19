@@ -1,0 +1,33 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+command -v adb >/dev/null || { echo 'Install platform-tools';exit 1; }
+adb get-state
+case "${1:-check}" in
+  install)
+    adb install -r apps/android/app/build/outputs/apk/set/release/app-set-release.apk
+    adb shell am start -n com.instasnap.film.set/com.instasnap.film.MainActivity
+    ;;
+  check)
+    adb shell getprop ro.product.model
+    adb shell getprop ro.build.version.release
+    adb shell wm size
+    adb shell wm density
+    adb shell df -h /data
+    ;;
+  capture)
+    [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\\r')" = 1 ]] || { echo 'Use only the isolated rehearsal emulator'; exit 1; }
+    [[ "${2:-}" =~ ^[a-zA-Z0-9_-]+$ ]]
+    mkdir -p artifacts/android
+    trap 'adb shell wm size reset; adb shell wm density reset' EXIT
+    adb shell wm density 320
+    for width in 360 393 430; do
+      adb shell wm size "$((width*2))x1746"
+      sleep 2
+      adb exec-out screencap -p > "artifacts/android/$2-$width.png"
+    done
+    ;;
+  *) exit 1;;
+esac

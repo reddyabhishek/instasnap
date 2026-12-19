@@ -1,0 +1,22 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+dir="${1:?Supply a backup directory}"
+(cd "$dir" && shasum -a 256 -c SHA256SUMS)
+project="restore$(date +%s)"
+compose_run(){ docker compose --env-file .private/env -p "$project" "$@"; }
+test -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$project")"
+compose_run up --wait -d db
+compose_run exec -T db pg_restore -U film --no-owner --single-transaction -d film < "$dir/db.dump"
+compose_run run --rm --no-deps -T api tar -C /media-store -xf - < "$dir/media.tar"
+compose_run exec -T db psql -U film -v ON_ERROR_STOP=1 -c 'DELETE FROM session; UPDATE device SET revoked=true,pairing=null,credential=null; SELECT id,revision FROM project;'
+compose_run run --rm --no-deps -T api node --input-type=module <<'JS'
+import {db} from './services/api/db.ts'
+import {hashFile,pathFor} from './services/api/media.ts'
+for(const a of (await db.query("SELECT id,versions FROM asset WHERE status='ready'")).rows)
+  for(const [k,v] of Object.entries(a.versions))
+    if(await hashFile(pathFor(a.id,k))!==v.sha)throw Error('Bad restore '+a.id+' '+k)
+await db.end()
+JS
+echo "Isolated restore: $project. Review before switching authority."

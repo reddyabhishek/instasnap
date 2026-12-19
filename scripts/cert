@@ -1,0 +1,33 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+umask 077
+host="${1:?Set a reserved LAN IP or DNS hostname}"
+[[ "$host" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]] || exit 1
+kind=DNS
+if [[ "$host" =~ ^[0-9.]+$ ]]; then kind=IP; fi
+tls=.private/tls
+mkdir -p "$tls"
+if [[ ! -f "$tls/ca.key" && ! -f "$tls/ca.crt" ]]; then
+  openssl req -x509 -newkey rsa:3072 -nodes -days 3650 -subj '/CN=InstaSnap Set CA' -keyout "$tls/ca.key" -out "$tls/ca.crt" -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign'
+fi
+if [[ -f "$tls/host" && "$(cat "$tls/host")" != "$host" ]]; then
+  echo 'Existing host differs. Archive the TLS directory before rotating.'; exit 1
+fi
+if [[ ! -f "$tls/server.crt" ]] || ! openssl x509 -checkend 86400 -noout -in "$tls/server.crt"; then
+  openssl req -new -newkey rsa:2048 -nodes -subj "/CN=$host" -keyout "$tls/server.key" -out "$tls/server.csr"
+  printf 'subjectAltName=%s:%s\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:FALSE\n' "$kind" "$host" > "$tls/san"
+  openssl x509 -req -days 365 -in "$tls/server.csr" -CA "$tls/ca.crt" -CAkey "$tls/ca.key" -CAcreateserial -extfile "$tls/san" -out "$tls/server.crt"
+  echo "$host" > "$tls/host"
+fi
+openssl verify -CAfile "$tls/ca.crt" "$tls/server.crt"
+res=apps/android/app/src/set/res
+mkdir -p "$res/raw" "$res/xml"
+cp "$tls/ca.crt" "$res/raw/set_ca.crt"
+cat > "$res/xml/network_security.xml" <<XML
+<network-security-config>
+ <base-config cleartextTrafficPermitted="false"><trust-anchors><certificates src="system"/></trust-anchors></base-config>
+ <domain-config cleartextTrafficPermitted="false"><domain includeSubdomains="false">$host</domain>
+ <trust-anchors><certificates src="system"/><certificates src="@raw/set_ca"/></trust-anchors></domain-config>
+</network-security-config>
+XML

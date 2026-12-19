@@ -1,0 +1,26 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export npm_config_cache="$PWD/.private/npm"
+export PATH="/opt/homebrew/opt/node@24/bin:/opt/homebrew/opt/postgresql@17/bin:$PATH"
+npm test
+for tool in initdb postgres pg_ctl ffmpeg ffprobe; do
+  command -v "$tool" >/dev/null || { echo "Missing $tool. Run bash scripts/mac-setup"; exit 1; }
+done
+if [[ -f package-lock.json ]]; then npm ci; else npm install; fi
+npx playwright install chromium
+server="$(mktemp -d /tmp/instasnap-test.XXXXXX)"
+export PGUSER=instasnap_test
+export PGPASSWORD="$(openssl rand -hex 24)"
+export PGPORT=18472
+umask 077
+printf '%s\n' "$PGPASSWORD" > "$server/pass"
+initdb -D "$server/db" --no-locale --encoding=UTF8 -U "$PGUSER" -A scram-sha-256 --pwfile="$server/pass" >/dev/null
+pg_ctl -D "$server/db" -l "$server/log" -o "-h 127.0.0.1 -p $PGPORT -k $server" start
+trap 'pg_ctl -D "$server/db" stop -m fast; rm -f "$server/pass"' EXIT
+bash scripts/test-connected
+bash scripts/android --write-locks test lintCloudDebug assembleCloudDebug assembleSetDebug
+if [[ -n "${1:-}" ]]; then
+  bash scripts/cert "$1"
+  bash scripts/android release
+fi

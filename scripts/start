@@ -1,0 +1,20 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+for command in docker openssl; do command -v "$command" >/dev/null || { echo "Install $command first"; exit 1; }; done
+docker compose version
+docker info >/dev/null
+mkdir -p .private
+if [[ ! -f .private/env ]]; then
+  printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 32)" > .private/env
+fi
+extra=()
+case "${1:-dev}" in
+  dev) export ORIGIN=http://localhost:8080;;
+  set) bash scripts/cert "${2:?Pass the server LAN address}"; export ORIGIN="https://$2"; extra=(--profile set);;
+  *) echo 'Use dev or set HOST';exit 1;;
+esac
+docker compose --env-file .private/env ${extra[@]+"${extra[@]}"} up -d --build
+echo "Control centre at $ORIGIN"
+echo 'On first run use bash scripts/owner compose'

@@ -1,0 +1,5 @@
+:443 {
+ tls /etc/tls/server.crt /etc/tls/server.key
+ header X-Robots-Tag "noindex, nofollow"
+ reverse_proxy api:8080
+}

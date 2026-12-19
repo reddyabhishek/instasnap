@@ -1,0 +1,16 @@
+FROM node:24.24.0-bookworm-slim AS build
+WORKDIR /srv
+COPY package*.json ./
+RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
+COPY packages packages
+COPY apps/admin apps/admin
+COPY services services
+COPY tsconfig.json .
+RUN npm run check && npm run build && npm prune --omit=dev
+FROM node:24.24.0-bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certificates && rm -rf /var/lib/apt/lists/* && mkdir /media-store && chown node /media-store
+WORKDIR /srv
+COPY --from=build /srv /srv
+USER node
+ENV NODE_ENV=production HOST=0.0.0.0 MEDIA_DIR=/media-store
+CMD ["node","services/api/server.ts"]

@@ -1,0 +1,9 @@
+#!/bin/bash
+set -euo pipefail
+cd /opt/instasnap
+export APP_IMAGE="$1"
+[[ "$APP_IMAGE" =~ ^[0-9]{12}\.dkr\.ecr\.ap-south-1\.amazonaws\.com/instasnap@sha256:[0-9a-f]{64}$ ]] || exit 1
+aws ecr get-login-password --region ap-south-1 | docker login --username AWS --password-stdin "${APP_IMAGE%%/*}"
+docker pull "$APP_IMAGE"
+docker compose --env-file .private/env up -d --no-build --wait db api scheduler media
+curl -fsS http://localhost:8080/api/v1/ready
