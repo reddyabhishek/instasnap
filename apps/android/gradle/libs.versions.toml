@@ -1,0 +1,9 @@
+[versions]
+agp = "9.2.0"
+kotlin = "2.2.10"
+compose = "2025.10.01"
+camera = "1.6.2"
+media = "1.10.0"
+[plugins]
+application = { id = "com.android.application", version.ref = "agp" }
+compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

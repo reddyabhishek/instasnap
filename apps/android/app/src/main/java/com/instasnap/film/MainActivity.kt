@@ -1,0 +1,296 @@
+package com.instasnap.film
+
+import android.Manifest
+import android.app.*
+import android.content.*
+import android.content.pm.PackageManager
+import android.media.*
+import android.os.*
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.*
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.*
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.*
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.google.firebase.FirebaseApp
+import com.google.firebase.messaging.*
+import kotlinx.coroutines.*
+import org.json.JSONArray
+import java.io.File
+import java.io.IOException
+import java.time.*
+import java.time.format.DateTimeFormatter
+import kotlin.math.min
+
+class MainActivity:ComponentActivity(){
+    var destination by mutableStateOf("")
+    override fun onNewIntent(intent:Intent){super.onNewIntent(intent);destination=intent.getStringExtra("alert").orEmpty()}
+    override fun onCreate(savedInstanceState:Bundle?){
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        destination=intent.getStringExtra("alert").orEmpty()
+        getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("activity","Activity",NotificationManager.IMPORTANCE_DEFAULT))
+        if(FirebaseApp.getApps(this).isNotEmpty())FirebaseMessaging.getInstance().token.addOnSuccessListener{shared(this).vault.put("push",it)}
+        setContent{
+            val scope=rememberCoroutineScope()
+            val model=remember{Model(this,scope)}
+            MaterialTheme(colorScheme=lightColorScheme(primary=Blue,background=Color.White,surface=Color.White,onSurface=Ink)){
+                Stage(model)
+            }
+        }
+    }
+}
+class Push:FirebaseMessagingService(){
+    override fun onNewToken(token:String){shared(this).vault.put("push",token)}
+    override fun onMessageReceived(message:RemoteMessage){
+        val link=shared(this)
+        val id=message.data["id"]?:return
+        if(link.me!=message.data["account"]||link.vault.get("run").isNotEmpty())return
+        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return
+        val action=PendingIntent.getActivity(this,id.hashCode(),Intent(this,MainActivity::class.java).putExtra("alert",id),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        getSystemService(NotificationManager::class.java).notify(id.hashCode(),Notification.Builder(this,"activity")
+            .setSmallIcon(R.drawable.snap).setContentTitle("InstaSnap").setContentText("New activity")
+            .setAutoCancel(true).setContentIntent(action).build())
+    }
+}
+data class Screen(val name:String,val ref:String="",val key:String=uuid())
+val Ink=Color(0xff111111)
+val Grey=Color(0xff737373)
+val Blue=Color(0xff0095f6)
+val Red=Color(0xffed4956)
+class Model(val activity:MainActivity,val scope:CoroutineScope){
+    val link=shared(activity)
+    val vault=link.vault
+    var me by mutableStateOf(link.me)
+    var data by mutableStateOf(J())
+    var screen by mutableStateOf(Screen("Home"))
+    val history=mutableStateListOf<Screen>()
+    val positions=mutableMapOf<String,Long>()
+    var sheet by mutableStateOf("")
+    var ref by mutableStateOf("")
+    var playing by mutableStateOf(true)
+    var muted by mutableStateOf(false)
+    var notice by mutableStateOf("")
+    var loading by mutableStateOf(false)
+    var cache by mutableIntStateOf(0)
+    var foreground by mutableStateOf(true)
+    var remote by mutableStateOf(vault.get("remote")=="true")
+    var blocked by mutableStateOf(vault.get("run").isNotBlank())
+    var online by mutableStateOf(false)
+    var cached by mutableStateOf(false)
+    var pulse by mutableLongStateOf(0)
+    var clock=0L
+    var uncertainty=Long.MAX_VALUE
+    var draft=mutableStateListOf<File>()
+    var kind by mutableStateOf("Post")
+    var active by mutableStateOf("")
+    var pending by mutableIntStateOf(0)
+    var failed by mutableIntStateOf(0)
+    var banner by mutableStateOf<J?>(null)
+    var direction=""
+    var player:androidx.media3.exoplayer.ExoPlayer?=null
+    var lastEpoch=-1
+    var versions=""
+    var refresh by mutableIntStateOf(0)
+    val state get()=data.row("state")
+    val run get()=data.row("run")
+    val phase get()=run.s("phase")
+    val filming get()=phase in listOf("Armed","Running","Paused")
+    val epoch get()=data.optInt("epoch")
+    fun rows(k:String)=state.list(k)
+    fun find(k:String,id:String)=rows(k).firstOrNull{it.uid==id}?:J()
+    fun name(id:String)=find("profiles",id).s("username")
+    fun feed(k:String)=rows("feeds").firstOrNull{it.s("name")==k}?:J()
+    fun ordered(k:String)=feed(k).list("entries").mapNotNull{e->find("posts",e.s("post")).takeIf{it.uid.isNotEmpty()}}
+    fun file(id:String,type:String="play"):File?{cache;return if(id.isEmpty())null else link.local(id,type).takeIf{it.exists()}}
+    fun readDate(at:Long,pattern:String="d MMM yyyy"):String=Instant.ofEpochMilli(at).atZone(ZoneId.of(state.row("settings").s("zone").ifBlank{"Asia/Kolkata"})).format(DateTimeFormatter.ofPattern(pattern))
+    fun now()=SystemClock.elapsedRealtime()+clock
+    fun go(route:String,id:String="",root:Boolean=false){
+        if(root)history.clear() else history.add(screen)
+        screen=Screen(route,id)
+        sheet="";playing=true
+        if(id.isNotEmpty()&&phase=="Running")act("open","ref" to id)
+    }
+    fun back(){if(sheet!="")sheet="" else screen=history.removeLastOrNull()?:Screen("Home")}
+    fun panel(name:String,item:String=""){sheet=name;ref=item}
+    fun edge(kind:String,item:String)=rows("edges").any{it.s("kind")==kind&&it.s("ref")==item&&it.s("author")==me}
+    fun toggle(kind:String,item:String,on:Boolean=!edge(kind,item))=act("edge","kind" to kind,"ref" to item,"on" to on)
+    fun act(op:String,vararg pairs:Pair<String,Any?>){
+        val b=obj("op" to op,"epoch" to epoch,*pairs)
+        val user=me
+        val key=uuid()
+        scope.launch {
+            try{
+                withContext(Dispatchers.IO){
+                    synchronized(link){if(link.me==user)link.api("/actions",b,key)}
+                }
+                refresh++
+            }catch(e:IOException){if(user==me&&op !in listOf("refresh","open"))link.enqueue(b,keyOverride=key)}
+            catch(e:Exception){notice=e.message.orEmpty()}
+        }
+    }
+    fun session(work:()->Unit){
+        loading=true
+        scope.launch{
+            try{
+                withContext(Dispatchers.IO){synchronized(link){work()}}
+                activity.getSystemService(NotificationManager::class.java).cancelAll()
+                data=J();history.clear();versions="";positions.clear();lastEpoch=-1;draft.clear()
+                me=link.me;screen=Screen("Home");sheet="";notice="";banner=null;blocked=false
+                refresh++
+            }catch(e:Exception){notice=if(e is Failure||e is IllegalArgumentException)e.message.orEmpty() else "Couldn’t connect. Try again."}
+            loading=false
+        }
+    }
+    fun openAlert(n:J){
+        val ref=n.s("ref")
+        if(n.s("to")!=me)return
+        act("read","ref" to n.uid)
+        when(n.s("type")){
+            "follow"->go("Profile",n.s("author"))
+            "message"->go("Thread",n.s("author"))
+            "comment","reply","commentLike","mention"->{
+                val item=find("comments",ref).s("ref")
+                go("Post",item.ifEmpty{ref});if(item.isNotEmpty())panel("Comments",item)
+            }
+            else->if(ref.isNotBlank())go("Post",ref)else go("Activity")
+        }
+    }
+    fun permit(permission:String)=activity.checkSelfPermission(permission)==PackageManager.PERMISSION_GRANTED
+    fun info()=obj("epoch" to epoch,"cached" to cached,"foreground" to foreground,"screen" to screen.name,"remote" to remote,
+        "camera" to permit(Manifest.permission.CAMERA),"mic" to permit(Manifest.permission.RECORD_AUDIO),
+        "flash" to activity.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH),
+        "build" to BuildConfig.VERSION_CODE,"free" to activity.filesDir.usableSpace,"os" to Build.VERSION.RELEASE,"model" to Build.MODEL,
+        "battery" to activity.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),
+        "width" to activity.resources.configuration.screenWidthDp,"uncertainty" to uncertainty,"push" to vault.get("push"),"cursor" to data.s("cursor"))
+    suspend fun heartbeat(){
+        val info=info()
+        val samples=if(uncertainty>100)5 else 1
+        repeat(samples){
+            val start=SystemClock.elapsedRealtime()
+            val response=withContext(Dispatchers.IO){link.api("/heartbeat",info)}
+            val end=SystemClock.elapsedRealtime()
+            if((end-start)/2<=uncertainty||samples==1){clock=response.getLong("now")-(start+end)/2;uncertainty=(end-start)/2}
+        }
+    }
+    suspend fun update(){
+        val user=me
+        val result=withContext(Dispatchers.IO){link.api("/sync"+versions)}
+        if(result.uid!=me||user!=me)return
+        val fresh=result.row("run")
+        val newEpoch=result.optInt("epoch")
+        if(newEpoch!=lastEpoch){
+            if(lastEpoch>=0||fresh.uid.isNotEmpty()){
+                go(fresh.s("route").ifEmpty{"Home"},fresh.s("ref"),true)
+                positions.clear();banner=null;active="";muted=fresh.optBoolean("mute")
+                activity.getSystemService(NotificationManager::class.java).cancelAll()
+            }
+            cached=false;direction=""
+            if(lastEpoch>=0||fresh.uid.isBlank())blocked=false
+            lastEpoch=newEpoch
+        }
+        if(data.length()>0&&result.row("state").row("settings").optInt("apply")!=state.row("settings").optInt("apply")){
+            versions="";refresh++
+        }else versions=if(fresh.uid.isBlank())result.row("state").list("feeds").joinToString("&","?"){it.s("name")+"="+it.uid}else ""
+        if(data.s("cursor")!=result.s("cursor")||data.length()==0||versions=="?"||result.row("state").optJSONArray("feeds").toString()!=state.optJSONArray("feeds").toString()){
+            data=result
+            withContext(Dispatchers.IO){File(link.dir,"snapshot").writeText(result.toString())}
+        }else data.put("at",result.optLong("at"))
+        if(vault.get("run")!=fresh.uid){vault.put("run",fresh.uid)}
+        val cmd=fresh.row("direction")
+        if(!blocked&&cmd.uid.isNotBlank()&&cmd.uid!=direction&&(remote||cmd.s("op")=="wall")){
+            direction=cmd.uid;go(cmd.s("route"),cmd.s("ref"),true)
+        }
+        online=true
+        val jobs=link.dir.listFiles().orEmpty()
+        pending=jobs.count{it.extension=="job"};failed=jobs.count{it.extension=="review"}
+    }
+}
+@Composable fun Stage(m:Model){
+    val life=LocalLifecycleOwner.current
+    val win=m.activity.window
+    DisposableEffect(life){
+        val obs=LifecycleEventObserver{_,e->
+            if(e==Lifecycle.Event.ON_STOP)m.foreground=false
+            if(e==Lifecycle.Event.ON_START)m.foreground=true
+        }
+        life.lifecycle.addObserver(obs)
+        onDispose{life.lifecycle.removeObserver(obs)}
+    }
+    val immersive=m.filming&&(m.run.optBoolean("propHeader")||m.screen.name in listOf("Dark","Wall"))
+    DisposableEffect(m.filming,immersive){
+        if(m.filming)win.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if(immersive)WindowCompat.getInsetsController(win,win.decorView).hide(WindowInsetsCompat.Type.systemBars())
+        onDispose{
+            win.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            WindowCompat.getInsetsController(win,win.decorView).show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+    LaunchedEffect(m.me){
+        if(m.me.isBlank())return@LaunchedEffect
+        val saved=File(m.link.dir,"snapshot")
+        if(saved.exists())runCatching{m.data=J(saved.readText())}
+        m.link.dir.listFiles().orEmpty().filter{it.extension=="job"}.forEach(m.link::schedule)
+        var pause=300L
+        while(isActive){
+            try{
+                m.update()
+                pause=300
+            }catch(e:IOException){m.online=false;pause=min(10000,pause*2)}
+            catch(e:Failure){if(e.status==401){m.me="";m.notice="Sign in again";break}}
+            val before=m.refresh
+            withTimeoutOrNull(if(m.filming)200L else pause){while(m.refresh==before)delay(50)}
+        }
+    }
+    LaunchedEffect(m.me,m.epoch){
+        if(m.me.isBlank())return@LaunchedEffect
+        while(isActive){
+            runCatching{m.heartbeat()}
+            delay(if(m.run.uid.isEmpty())10000 else 2000)
+        }
+    }
+    LaunchedEffect(m.me,m.epoch,m.data.optJSONArray("assets")?.length()){
+        if(m.me.isBlank())return@LaunchedEffect
+        val assets=m.data.list("assets")
+        var success=true
+        for(a in assets){
+            for(type in listOf("poster","play","small")){
+                try{withContext(Dispatchers.IO){m.link.fetch(a,type)};m.cache++}
+                catch(e:IOException){success=false}
+                catch(e:IllegalStateException){success=false}
+            }
+        }
+        m.cached=success&&m.data.length()>0
+    }
+    LaunchedEffect(m.activity.destination,m.data){
+        val dest=m.activity.destination
+        if(dest.isNotEmpty()&&m.data.length()>0){
+            m.openAlert(m.find("alerts",dest));m.activity.destination=""
+        }
+    }
+    LaunchedEffect(m.notice){if(m.notice.isNotBlank()){delay(3500);m.notice=""}}
+    BackHandler(m.me!=""||m.sheet!=""){
+        if(m.sheet=="Review"||m.screen.name=="Review"&&m.sheet=="")m.panel("Draft")
+        else m.back()
+    }
+    Box(Modifier.fillMaxSize().background(if(immersive)Color.Black else Color.White).then(if(immersive)Modifier else Modifier.safeDrawingPadding()).imePadding()){
+        when{
+            m.me.isEmpty()->Login(m)
+            m.blocked->Column(Modifier.align(Alignment.Center)){Text("Rehearsal paused");TextButton(onClick={m.panel("Crew")}){Text("Crew access")}}
+            m.data.length()==0->Text(if(m.online)"Loading…" else "Connecting…",Modifier.align(Alignment.Center))
+            else->Actor(m)
+        }
+        if(m.sheet!="")Panels(m)
+        if(m.notice.isNotEmpty()&&!m.filming)Surface(Modifier.align(Alignment.BottomCenter).padding(18.dp),color=Ink){Text(m.notice,Modifier.padding(14.dp),color=Color.White)}
+    }
+}
