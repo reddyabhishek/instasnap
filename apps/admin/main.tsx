@@ -1,0 +1,146 @@
+import React,{useState,useEffect,useRef} from 'react'
+import {createRoot} from 'react-dom/client'
+import {api,transfer,media,download} from './client.ts'
+import {lists,metrics,formatted,metric,setMetric,id} from '../../packages/contracts/core.ts'
+import type {Row} from '../../packages/contracts/core.ts'
+import {Studio} from './studio.tsx'
+import './style.css'
+
+const pages=['Overview','Profiles','Content','Feeds','Messages','Notifications and Cues','Scenes and Takes','Devices','Imports and Exports','Audit','Project']
+const brand=<strong className="brand"><i/>InstaSnap</strong>
+export const opts=(rows:Row[])=>rows.filter(r=>!r.archived).map(r=><option key={r.id} value={r.id}>{r.username||r.label||r.title||((r.kind||'')+' '+(r.caption||'').slice(0,28)+' · '+r.id.slice(0,8))}</option>)
+export function Field({name,value,set,items,type='text',...rest}:any){
+ const props={value:value??'',onChange:(e:any)=>set(e.target.value),...rest}
+ return <label>{name}{items?<select {...props}><option value="">Choose…</option>{Array.isArray(items)&&typeof items[0]==='string'?items.map(x=><option key={x}>{x}</option>):items}</select>:type==='textarea'?<textarea {...props}/>:<input type={type} {...props}/>}</label>
+}
+export const Toggle=({name,on,set}:any)=><label className="check"><input type="checkbox" checked={!!on} onChange={e=>set(e.target.checked)}/>{name}</label>
+export function fields(d:Row,set:(v:any)=>void){
+ return (k:string,name:string,items?:any,type?:string)=><Field key={k} name={name} value={d[k]} items={items} type={type} set={v=>set({...d,[k]:v})}/>
+}
+function Grid({columns,rows}:any){
+ return <div className="table"><table><thead><tr>{columns.map(t=><th key={t}>{t}</th>)}</tr></thead><tbody>{rows.map((r,i)=><tr key={i}>{r.map((v,j)=><td key={j}>{v}</td>)}</tr>)}</tbody></table>{!rows.length&&<p className="empty">No records yet</p>}</div>
+}
+export function Order({rows,set,label}:any){
+ const drag=useRef(0)
+ function move(from:number,to:number){const a=rows.slice();a.splice(to,0,...a.splice(from,1));set(a)}
+ return rows.map((r,i)=><div key={r.id||i} className="line" draggable onDragStart={()=>drag.current=i} onDragOver={e=>e.preventDefault()} onDrop={()=>move(drag.current,i)}>
+ <small>{i+1}</small><span>{label(r,i)}</span>
+ <button aria-label="Move up" disabled={!i} onClick={()=>move(i,i-1)}>↑</button><button aria-label="Move down" disabled={i===rows.length-1} onClick={()=>move(i,i+1)}>↓</button>
+ <button onClick={()=>set([...rows.slice(0,i+1),{...r,id:id()},...rows.slice(i+1)])}>Duplicate</button>
+ <button onClick={()=>set(rows.filter((_,n)=>n!==i))}>Remove</button></div>)
+}
+function Login({load}:any){
+ const [d,set]=useState<Row>({}),[error,msg]=useState('')
+ const f=fields(d,set)
+ return <div className="login"><form onSubmit={async e=>{e.preventDefault();try{await api('/login',d);await load()}catch(e){msg(String(e))}}}>
+ {brand}<h1>Control centre</h1>{f('login','Administrator')}{f('password','Password',null,'password')}<button className="primary">Sign in</button><p role="alert">{error}</p></form></div>
+}
+function App(){
+ const [data,put]=useState<Row|null>(),[page,go]=useState(0),[message,msg]=useState(''),[busy,wait]=useState(false)
+ const dirty=useRef(false),last=useRef(''),key=useRef(''),editRev=useRef(''),ticket=useRef(0)
+ async function load(){
+   const n=++ticket.current
+   try{const r=await api('/admin/sync');if(n===ticket.current)put(r)}
+   catch(e){if(String(e).includes('Sign in again'))put(null);else msg(String(e))}
+ }
+ const logged=!!data
+ useEffect(()=>{load();const warn=(e:BeforeUnloadEvent)=>{if(dirty.current){e.preventDefault();e.returnValue=true}}
+ window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn)},[])
+ useEffect(()=>{
+  if(!logged)return
+  let pending=0
+  const sock=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/api/v1/events?after='+data?.cursor)
+  sock.onmessage=()=>{if(!pending)pending=window.setTimeout(()=>{pending=0;load()},120)}
+  const timer=setInterval(load,2500)
+  return()=>{clearInterval(timer);clearTimeout(pending);sock.close()}
+ },[logged])
+ if(data===undefined)return <main>{message||'Connecting…'} {message&&<button onClick={load}>Retry</button>}</main>
+ if(!data)return <Login load={load}/>
+ const d=data
+ async function save(b:Row){
+   const payload={...b,epoch:d.epoch,expected_revision:editRev.current||d.revision,take:d.run?.id}
+   const fingerprint=JSON.stringify(payload)
+   if(last.current!==fingerprint){key.current=id();last.current=fingerprint}
+   wait(true)
+   try{
+     const r=await api('/admin/actions',payload,{'Idempotency-Key':key.current})
+     last.current='';dirty.current=false;editRev.current=''
+     msg(r.code?'Pairing code  '+r.code+'  ·  valid for 10 minutes':r.count!=null?r.count+' validated':'Saved')
+     await load();return r
+   }catch(e){msg(String(e))}finally{wait(false)}
+ }
+ const change=(p:number)=>{if(!dirty.current||confirm('Leave unsaved changes?')){dirty.current=false;editRev.current='';go(p);msg('')}}
+ return <div className="shell"><aside>{brand}<small>CONTROL CENTRE</small><nav>{pages.map((label,i)=><button key={label} aria-current={page===i} onClick={()=>change(i)}>{label}</button>)}</nav>
+ <button onClick={async()=>{await api('/logout',{});put(null)}}>Sign out · {d.role}</button></aside>
+ <main><header><h1>{pages[page]}</h1><span className="badge">{d.run?.phase||'Off take'} · {d.epoch}</span><button onClick={()=>{editRev.current='';load()}}>Refresh</button></header>
+ {message&&<div role="status">{message}<button onClick={()=>msg('')}>×</button></div>}
+ <fieldset disabled={busy} onChange={e=>{if((e.target as any).type!=='search'){dirty.current=true;editRev.current||=d.revision}}}>
+ <Manager key={page} {...{page,d,save,msg,load}}/></fieldset></main></div>
+}
+function Manager({page,d,save,msg,load}:any){
+ const s=d.state
+ const [q,filter]=useState(''),[x,set]=useState<Row>({}),[name,select]=useState('Home'),[detail,show]=useState(''),[person,choose]=useState(''),[extra,more]=useState<Row>({})
+ const f=fields(x,set),g=fields(extra,more)
+ const lookup=(rows,key)=>rows.find(r=>r.id===key)
+ const user=(key)=>lookup(s.profiles,key)?.username||'—'
+ const profiles=opts(s.profiles),posts=opts(s.posts),assets=d.assets.filter(a=>a.status==='ready')
+ const find=(a)=>JSON.stringify(a).toLowerCase().includes(q.toLowerCase())
+ const query=<Field name="Search" type="search" value={q} set={filter}/>
+ const choice=<Field name="Profile" value={person} items={profiles} set={choose}/>
+ const apply=async(op:string,v:Row=x)=>{if(await save({...v,op}))set({})}
+ const archive=(table,r)=><button onClick={()=>confirm('Archive this record?')&&save({op:'archive',table,ref:r.id,author:r.author})}>Archive</button>
+ const devices=<Grid columns={['Device','Profile','Screen','Connection','Cache','Free','Actions']} rows={d.devices.map(r=>[<details><summary>{r.label}</summary><pre>{JSON.stringify(r,null,2)}</pre></details>,user(r.actor),r.screen,r.revoked?'Revoked':d.now-r.last>10000?'Disconnected':d.now-r.last>6000?'Stale':'Connected',r.cached?'Ready':'Pending',Math.floor(r.free/1073741824)+' GB',!r.revoked&&<button onClick={()=>confirm('Revoke device?')&&save({op:'revoke',id:r.id})}>Revoke</button>])}/>
+ const uploads=<Grid columns={['Preview','Asset','Source','Status','Size','Files']} rows={d.assets.filter(find).slice(0,page?undefined:6).map(a=>[a.status==='ready'&&<img src={media(a.id)}/>,<details><summary>{a.id.slice(0,8)}</summary><pre>{JSON.stringify(a,null,2)}</pre></details>,a.device?'Device':'Admin',a.error?<button onClick={()=>save({op:'retry',id:a.id})}>{a.error} Retry</button>:a.status,Math.ceil(a.size/1048576)+' MB',a.status==='ready'&&<><a href={media(a.id,'source')}>Original</a> <a href={media(a.id,'play')} target="_blank">Playback</a></>])}/>
+ const picker=<label>Ready media · select in order<div className="tiles">{assets.map(a=><button key={a.id} className={x.assets?.includes(a.id)?'selected':''} onClick={()=>set({...x,assets:x.assets?.includes(a.id)?x.assets.filter(i=>i!==a.id):[...x.assets||[],a.id]})}><img src={media(a.id)}/>{x.assets?.includes(a.id)?x.assets.indexOf(a.id)+1:a.video?'Video':'Image'}</button>)}</div></label>
+ const totals=(row)=><details><summary>Counts</summary>{Object.entries<Row>(row.metrics||{}).map(([k,m])=><p key={k}>{k} · displayed {m.display} · actual Δ {m.actual}</p>)}<button onClick={()=>{show(row.id);more({mode:'add',amount:'0',key:row.username?'followers':'views'})}}>Adjust</button></details>
+ const counter=()=>{
+  const row=lookup([...s.profiles,...s.posts],detail);if(!row)return null
+  let preview='Invalid count'
+  try{const copy=structuredClone(row);setMetric(copy,extra.key,extra);preview=formatted(metric(copy,extra.key))}catch{}
+  return <section><h2>Counts · {row.username||row.caption||row.id}</h2><div className="form">{g('key','Metric',row.username?metrics.slice(6):metrics.slice(0,6))}{g('mode','Add baseline or lock exact',['add','lock'])}{g('amount','Value')}{g('format','Format',['exact','compact','group'])}{g('label','Label override')}</div>
+  <button onClick={async()=>{if(await save({...extra,op:'metric',ref:detail}))show('')}}>Set displayed count to {preview}</button></section>
+ }
+ if(page===0)return <><div className="stats">{[['Profiles',s.profiles.length],['Posts',s.posts.length],['Originals',(d.assets.reduce((sum,a)=>sum+Number(a.size),0)/1048576).toFixed(1)+' MB'],['Cues fired',Object.keys(d.run?.done||{}).length]].map(([k,v])=><div key={k}><small>{k}</small><b>{v}</b></div>)}</div>
+ <h2>Devices</h2>{devices}<h2>Recent uploads</h2>{uploads}<p>{d.push?'Native push configured':'Native push not configured'}</p></>
+ if(page===1)return <><section><h2>{x.id?'Edit':'Create'} profile</h2><div className="form">{f('username','Username')}{f('name','Display name')}{f('password',x.id?'New password (optional)':'Password',null,'password')}{f('bio','Biography')}{f('role','Role slot')}{f('avatar','Avatar',opts(assets.filter(a=>!a.video)))}</div>
+ {['verified','online','hideSeen','hidden'].map(k=><Toggle key={k} name={k} on={x[k]} set={v=>set({...x,[k]:v})}/>)}<button className="primary" onClick={()=>apply('profile')}>Save profile</button></section>
+ {counter()}{query}<Grid columns={['Account','Name','Role','Metrics','Actions']} rows={s.profiles.filter(p=>!p.archived&&find(p)).map(p=>[p.username,p.name,p.role,totals(p),<><button onClick={()=>set(p)}>Edit</button><button onClick={()=>set({...p,id:undefined,username:''})}>Duplicate</button>{archive('profiles',p)}</>])}/>
+ <h2>Relationships</h2><div className="form">{f('author','Follower',profiles)}{f('ref','Following',profiles)}<button onClick={()=>save({op:'edge',kind:'follow',on:true,author:x.author,ref:x.ref})}>Follow</button></div>
+ {s.edges.filter(e=>e.kind==='follow').map(e=><p key={e.id}>{user(e.author)} → {user(e.ref)} <button onClick={()=>save({...e,op:'edge',on:false})}>Unfollow</button></p>)}</>
+ if(page===2)return <>
+ <section><h2>Add originals</h2><div className="form">{f('start','Start (s)')}{f('end','End (s)')}{f('cover','Cover (s)')}{f('crop','Crop',['fit','square','portrait','reel'])}</div>
+ <input aria-label="Upload files" type="file" multiple accept="image/*,video/*" onChange={async e=>{if(e.target.files)await transfer(e.target.files,d.epoch,msg,{start:x.start,end:x.end,cover:x.cover,crop:x.crop});load()}}/></section>
+ {query}{uploads}
+ <section><h2>{x.id?'Edit post':'Publish'}</h2>{!x.id&&picker}<div className="form">{f('author','Post as',profiles)}{f('kind','Format',['Post','Reel','Story'])}{f('caption','Caption')}{f('order','Comment order',['oldest','newest','pinned'])}{f('fit','Presentation',['fit','crop'])}
+ <label>Tag accounts<select multiple value={x.tags||[]} onChange={e=>set({...x,tags:Array.from(e.target.selectedOptions,(o:HTMLOptionElement)=>o.value)})}>{profiles}</select></label></div>
+ <button className="primary" onClick={()=>apply(x.id?'editPost':'publish',{...x,ref:x.id})}>Save post</button></section>{counter()}{choice}
+ <Grid columns={['Post','Account','Caption','Metrics','Actions']} rows={s.posts.filter(p=>!p.archived&&(!person||person===p.author)&&find(p)).map(p=>[<img src={media(p.assets[0])}/>,user(p.author),p.caption,totals(p),<><button onClick={()=>set(p)}>Edit</button>{archive('posts',p)}</>])}/>
+ <h2>Comments</h2><div className="form">{f('ref','Post',posts)}{f('author','Comment as',profiles)}{f('text','Text')}{f('position','Position')}</div>
+ <Toggle name="Pinned" on={x.pinned} set={v=>set({...x,pinned:v})}/><button onClick={()=>apply(x.edit?'editComment':'comment',{...x,ref:x.edit||x.ref})}>{x.edit?'Save edit':x.parent?'Reply':'Comment'}</button>
+ <Grid columns={['Profile','Text','Actions']} rows={s.comments.filter(c=>!c.archived&&find(c)).map(c=>[user(c.author),c.text,<><button onClick={()=>set({...c,edit:c.id})}>Edit</button>{!c.parent&&<button onClick={()=>set({parent:c.id,ref:c.ref})}>Reply</button>}{archive('comments',c)}</>])}/>
+ <h2>Interactions</h2><Grid columns={['Account','Action','Reference']} rows={s.edges.filter(find).map(e=>[user(e.author),e.kind,e.ref])}/></>
+ if(page===3){
+  const live=lookup(s.feeds,s.settings.published[name]),draft=s.feeds.find(t=>t.name===name&&t.draft)||live||{entries:[]}
+  const rows=x.entries||draft.entries,loop=x.loop??draft.loop
+  return <><div className="tabs">{lists.map(n=><button aria-current={name===n} key={n} onClick={()=>{select(n);set({})}}>{n}</button>)}</div><section>
+  <div className="form">{f('post','Add post',posts)}<button disabled={!x.post} onClick={()=>set({...x,entries:[...rows,{post:x.post,id:id()}]})}>Add entry</button><Toggle name="Loop playlist" on={loop} set={v=>set({...x,loop:v})}/></div>
+  <Order rows={rows} set={entries=>set({...x,entries})} label={r=>{const p=lookup(s.posts,r.post);return p?<><img src={media(p.assets[0])}/> {user(p.author)} · {p.caption}</>:'Unavailable'}}/>
+  <footer>{[false,true].map(publish=><button key={String(publish)} className={publish?'primary':''} onClick={()=>apply('feed',{name,entries:rows,loop,publish})}>{publish?'Publish':'Save draft'}</button>)}<button onClick={()=>save({op:'apply'})}>Apply now</button></footer></section><p>Published version · {live?.id||'None'}</p></>
+ }
+ if(page===4)return <><section><div className="form">{f('author','From',profiles)}{f('to','To',profiles)}{f('text','Message',null,'textarea')}{f('when','Historical time',null,'datetime-local')}{f('seq','Sequence')}{f('asset','Attachment',opts(assets))}{f('ref','Share post',posts)}</div>
+ <Toggle name="Already read" on={x.read} set={v=>set({...x,read:v})}/><button className="primary" onClick={()=>apply('message',{...x,history:!!x.when,at:x.when?Date.parse(x.when):undefined,silent:!!x.when})}>Send</button><button onClick={()=>set({...x,to:x.author,author:x.to})}>Swap participants</button></section>
+ <div className="form">{query}{choice}</div>
+ <Grid columns={['Story date','From','To','Message','Read','']} rows={s.messages.filter(m=>!m.archived&&find(m)&&(!person||person===m.to||person===m.author)).sort((a,b)=>a.at-b.at||a.seq-b.seq||a.id.localeCompare(b.id)).map(m=>[new Date(m.at).toLocaleString(),user(m.author),user(m.to),m.text||m.asset||m.ref,m.read?'Yes':'No',archive('messages',m)])}/></>
+ if(page===5||page===6)return <Studio {...{d,save,msg,page}}/>
+ if(page===7)return <><section>{f('label','Device label')}<button className="primary" onClick={()=>apply('pair')}>Generate pairing code</button></section>{devices}</>
+ if(page===8){
+  async function importFile(dry:boolean){try{await save({op:'import',dry,...(x.csv?{csv:x.content}:{items:JSON.parse(x.content).items})})}catch(e){msg(String(e))}}
+  return <section><h2>Metadata</h2><input type="file" accept=".csv,.json" onChange={async e=>{const file=e.target.files?.[0];if(file)set({content:await file.text(),csv:file.name.endsWith('.csv')})}}/>
+  <footer><button onClick={()=>importFile(true)}>Dry run</button><button onClick={()=>importFile(false)}>Import</button><button onClick={()=>api('/admin/export').then(v=>download(v,'project.json')).catch(e=>msg(String(e)))}>Export project</button></footer>
+  {['profiles','posts','messages','comments','feeds','cues'].map(k=><a key={k} href={'/templates/'+k+'.csv'} download>{k}.csv </a>)}</section>
+ }
+ if(page===9)return <>{query}<Grid columns={['Sequence','UTC','Epoch','Account','Action']} rows={d.audit.filter(find).map(a=>[a.seq,a.created,a.epoch,a.actor,a.type])}/><h2>Reports</h2><pre>{JSON.stringify(s.reports,null,2)}</pre></>
+ return <><section><h2>Project time</h2><p>{s.settings.zone}</p>{f('zone','Time zone')}<button onClick={()=>apply('settings')}>Save zone</button></section><section><h2>Administrators</h2><div className="form">{f('login','Login')}{f('password','Password',null,'password')}{f('role','Role',['owner','operator','viewer'])}</div><button onClick={()=>apply('account')}>Add administrator</button></section>
+ <Grid columns={['Login','Role']} rows={d.admins.map(a=>[a.login,a.role])}/></>
+}
+createRoot(document.getElementById('root')!).render(<App/>)
