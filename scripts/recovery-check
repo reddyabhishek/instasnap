@@ -1,0 +1,46 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+umask 077
+export PATH="/opt/homebrew/opt/node@24/bin:$PATH"
+export CREW_STAGE="check$(openssl rand -hex 6)"
+export FIXTURE_DIR=".private/$CREW_STAGE/" FIXTURE_URL=https://localhost:19443
+export NODE_EXTRA_CA_CERTS="$PWD/.private/tls/ca.crt" ORIGIN="$FIXTURE_URL"
+unset POSTGRES_PASSWORD BACKUP_ROOT MEDIA_BUCKET GOOGLE_APPLICATION_CREDENTIALS
+mkdir "$FIXTURE_DIR"
+printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 32)" > "$FIXTURE_DIR/env"
+openssl rand -hex 16 > "$FIXTURE_DIR/owner"
+openssl rand -hex 8 > "$FIXTURE_DIR/actor"
+test "$(cat .private/tls/host)" = localhost
+export APP_IMAGE="${CHECK_IMAGE:-instasnap:$CREW_STAGE}"
+if [[ -z "${CHECK_IMAGE:-}" ]]; then docker build -t "$APP_IMAGE" .; fi
+test "$(docker image inspect "$APP_IMAGE" --format '{{.Config.User}}')" = node
+fixture(){ docker compose --env-file "$FIXTURE_DIR/env" -p "$name" -f compose.yaml -f tests/recovery.yaml --profile set "$@"; }
+name=$CREW_STAGE
+cleanup(){
+  for name in "$CREW_STAGE" "$(cat "$FIXTURE_DIR/restored" 2>/dev/null || true)"; do
+    if [[ "$name" = "$CREW_STAGE" || "$name" =~ ^restore[0-9a-f]{16}$ ]]; then fixture down -v; fi
+  done
+}
+trap cleanup EXIT
+start_fixture(){
+  fixture up --wait -d --no-build
+  for attempt in {1..30}; do
+    if curl --max-time 3 --cacert "$NODE_EXTRA_CA_CERTS" -fs "$ORIGIN/api/v1/ready" >/dev/null; then return; fi
+    sleep 1
+  done
+  fixture logs --tail=10 media scheduler
+  return 1
+}
+start_fixture
+fixture exec -T api node services/api/migrate.ts owner testcrew < "$FIXTURE_DIR/owner"
+node tests/rehearsal.mjs seed
+point=$(bash scripts/backup)
+python3 scripts/crew.py verify "$point"
+fixture stop
+SECONDS=0
+bash scripts/restore "$point"
+name=$(cat "$FIXTURE_DIR/restored")
+start_fixture
+node tests/rehearsal.mjs recovery
+echo "Verified recovery including smoke tests in $SECONDS seconds"

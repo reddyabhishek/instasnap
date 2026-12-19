@@ -6,7 +6,8 @@ import rate from '@fastify/rate-limit'
 import files from '@fastify/static'
 import {resolve} from 'node:path'
 import {pathToFileURL} from 'node:url'
-import {access,mkdir} from 'node:fs/promises'
+import {createReadStream} from 'node:fs'
+import {access,mkdir,stat} from 'node:fs/promises'
 import {db,devices,emit,matches,persist,sha,token,transaction} from './db.ts'
 import {apply} from './actions.ts'
 import {root,block,stream,accessible} from './media.ts'
@@ -82,6 +83,16 @@ async function auth(req:any,admin?:boolean){
   u.sessionId=sha(u.id+String(u.until_at.getTime()))
   return u
 }
+app.get(prefix+'/admin/release/:variant',async(req:any,reply)=>{
+  const user=await auth(req,true)
+  check(user.role==='owner','Owner required',403)
+  const variant=req.params.variant
+  check(secure&&['cloud','set'].includes(variant),'Unavailable',404)
+  const path='/crew/'+variant+'.apk'
+  check(await stat(path).then(s=>s.isFile(),()=>false),'Release unavailable',404)
+  return reply.header('Content-Disposition',`attachment; filename="InstaSnap-${variant}.apk"`)
+    .type('application/vnd.android.package-archive').send(createReadStream(path))
+})
 app.post(prefix+'/logout',async(req,reply)=>{
   const u=await auth(req)
   await db.query('DELETE FROM session WHERE hash=$1',[u.hash])

@@ -41,3 +41,10 @@ apps/android/app/src/*/res/values/firebase.xml
 *.webm
 *.aac
 *.docx
+AGENTS.md
+*.apk
+*.aab
+*.age
+*.tfplan
+*.tfvars.json
+__pycache__/

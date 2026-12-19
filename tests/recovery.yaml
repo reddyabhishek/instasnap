@@ -1,0 +1,6 @@
+services:
+  api:
+    ports: !override []
+    volumes: !override ["media:/media-store"]
+  caddy:
+    ports: !override ["127.0.0.1:19443:443"]

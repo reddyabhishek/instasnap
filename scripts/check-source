@@ -3,7 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="/opt/homebrew/opt/node@24/bin:$PATH"
 for file in scripts/* infra/{deploy.sh,activate}; do
-  case "$file" in *.mjs) node --check "$file";; *) bash -n "$file";; esac
+  [[ -f "$file" ]] || continue
+  case "$file" in *.py) python3 -m py_compile "$file";; *.mjs) node --check "$file";; *) bash -n "$file";; esac
 done
 for file in services/*/*.ts packages/*/*.ts tests/*.ts apps/admin/*.ts; do node --check "$file"; done
 python3 - <<'PY'

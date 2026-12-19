@@ -26,7 +26,9 @@ test('PostgreSQL, API, FFmpeg and access boundaries',{skip:!url,timeout:120000},
    return data
  }
  for(let i=0;i<100;i++){if(await fetch(root+'/ready').then(r=>r.ok,()=>false))break;await sleep(250)}
+ await call('/admin/release/set',undefined,401)
  await call('/login',{login,password})
+ await call('/admin/release/cloud',undefined,404)
  async function admin(b:any){
    rev=(await call('/admin/sync')).revision
    return call('/admin/actions',{...b,epoch:0,expected_revision:rev})
@@ -68,6 +70,7 @@ test('PostgreSQL, API, FFmpeg and access boundaries',{skip:!url,timeout:120000},
  const old=cookie
  await call('/login',{login:'observer',password})
  await call('/admin/actions',{op:'pair',label:'x',epoch:0},403)
+ await call('/admin/release/set',undefined,403)
  cookie=old
  const other=await admin({op:'profile',username:'fixture2',name:'◇',password})
  const scene=await admin({op:'scene',title:'Restart',config:{queue:true,devices:[device.id],primary:device.id,target:id,cues:[0,1200,2400].map(ms=>({ms,op:'comment',author:other.id,ref:post.id,text:'▽'}))}})

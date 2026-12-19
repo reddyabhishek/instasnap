@@ -3,14 +3,14 @@ import {execFileSync} from 'node:child_process'
 import {randomUUID,createHash,randomInt} from 'node:crypto'
 import {setTimeout as wait} from 'node:timers/promises'
 import assert from 'node:assert/strict'
-const dir='.private/rehearsal/'
+const dir=process.env.FIXTURE_DIR||'.private/rehearsal/'
 const secret=name=>readFileSync(dir+name,'utf8').trim()
 const save=(name,value)=>writeFileSync(dir+name,value,{mode:0o600})
 const cmd=process.argv[2]
 let cookie=''
 async function api(path,b,extra={}){
  const bytes=Buffer.isBuffer(b)
- const res=await fetch('https://localhost:9443/api/v1'+path,{redirect:'error',method:bytes?'PUT':b?'POST':'GET',headers:{cookie,'X-InstaSnap':'1','Idempotency-Key':randomUUID(),...(b?{'Content-Type':bytes?'application/octet-stream':'application/json'}:{}),...extra},body:bytes?b:b?JSON.stringify(b):undefined})
+ const res=await fetch((process.env.FIXTURE_URL||'https://localhost:9443')+'/api/v1'+path,{redirect:'error',method:bytes?'PUT':b?'POST':'GET',headers:{cookie,'X-InstaSnap':'1','Idempotency-Key':randomUUID(),...(b?{'Content-Type':bytes?'application/octet-stream':'application/json'}:{}),...extra},body:bytes?b:b?JSON.stringify(b):undefined})
  if(path==='/login')cookie=res.headers.getSetCookie().map(c=>c.split(';')[0]).join('; ')
  const data=await res.json()
  if(!res.ok)throw Error(data.message)
@@ -38,6 +38,36 @@ if(cmd==='seed'){
  for(const name of ['Home','Reels','Search'])await act('feed',{name,entries:[{post:p.id}],publish:true})
  for(const [key,amount] of Object.entries({views:'40',likes:'5',comments:'1'}))await act('metric',{ref:p.id,key,mode:'lock',amount,format:'exact'})
  for(let i=0;i<5;i++)await act('message',{author:a.id,to:b.id,text:'◇ '+(i+1),history:true,silent:true,at:Date.now()-(6-i)*86400000})
+}
+if(cmd==='recovery'){
+ const before=await sync()
+ assert.equal(before.state.messages.length,5)
+ assert.equal(before.state.posts.length,1)
+ assert.equal(before.state.profiles.length,2)
+ const [a,b]=before.state.profiles,post=before.state.posts[0]
+ const endpoint=process.env.FIXTURE_URL+'/api/v1'
+ const range=await fetch(endpoint+'/media/'+before.assets[0].id+'/play',{headers:{cookie,Range:'bytes=0-31'}})
+ assert.equal(range.status,206)
+ assert.equal((await range.arrayBuffer()).byteLength,32)
+ const video=await fetch(endpoint+'/media/'+before.assets[0].id+'/play',{headers:{cookie}})
+ execFileSync('ffmpeg',['-loglevel','error','-i','pipe:0','-frames:v','1','-f','null','-'],{input:Buffer.from(await video.arrayBuffer())})
+ const adminCookie=cookie
+ const {code}=await act('pair',{label:'Recovery fixture'})
+ const phone=await api('/pair',{code})
+ const {access}=await api('/login',{login:a.username,password:secret('actor'),key:phone.key})
+ cookie=adminCookie
+ const headers={authorization:'Bearer '+access}
+ const scene=await act('scene',{title:'Recovery',config:{queue:true,devices:[phone.id],primary:phone.id,target:a.id,cues:[{op:'comment',ms:0,ref:post.id,author:b.id,text:'fixture'}]}})
+ await act('prepare',{id:scene.id})
+ const prepared=await api('/sync',null,headers)
+ await api('/heartbeat',{epoch:prepared.epoch,cached:true,manifest:prepared.run.manifest.digest,foreground:true,free:5000000000,build:1,uncertainty:5},headers)
+ await act('control',{cmd:'arm'});await act('control',{cmd:'start'})
+ for(let i=0;i<80&&(await sync()).run.phase!=='Completed';i++)await wait(100)
+ assert.equal((await sync()).state.comments.length,1)
+ await act('reset')
+ assert.equal((await sync()).state.comments.length,0)
+ await act('control',{cmd:'stop'})
+ console.log('Restored login, history, range, decoded video, pair, cue, reset and stop passed')
 }
 if(cmd==='pair'){
  const pair=await act('pair',{label:'Rehearsal emulator'})

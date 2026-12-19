@@ -9,12 +9,23 @@ mkdir -p .private
 if [[ ! -f .private/env ]]; then
   printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 32)" > .private/env
 fi
+if [[ -f .private/image ]]; then
+  echo 'Using pinned local release. Use scripts/deploy for updates.'
+  export APP_IMAGE="$(cat .private/image)"
+  build=--no-build
+else
+  build=--build
+fi
+if [[ -f .private/shoot.lock ]]; then echo 'Shoot locked'; exit 1; fi
+if docker compose --env-file .private/env ps --status running --services | grep -qx db; then
+  test "$(docker compose --env-file .private/env exec -T db psql -U film -Atc 'SELECT run IS NULL FROM project')" = t
+fi
 extra=()
 case "${1:-dev}" in
   dev) export ORIGIN=http://localhost:8080;;
   set) bash scripts/cert "${2:?Pass the server LAN address}"; export ORIGIN="https://$2"; extra=(--profile set); if [[ "$2" == localhost ]]; then export SET_BIND=127.0.0.1:8443 ORIGIN=https://localhost:8443; fi;;
   *) echo 'Use dev or set HOST';exit 1;;
 esac
-docker compose --env-file .private/env ${extra[@]+"${extra[@]}"} up -d --build
+docker compose --env-file .private/env ${extra[@]+"${extra[@]}"} up -d --wait "$build"
 echo "Control centre at $ORIGIN"
 echo 'On first run use bash scripts/owner compose'

@@ -134,6 +134,7 @@ export async function apply(q:Query,p:Row,u:Row,b:Row,bytes?:Buffer):Promise<Row
       return {id:uid}
     }
     case 'prepare':case 'reset':{
+      check(!(await q("SELECT 1 FROM asset WHERE status='processing' LIMIT 1")).length,'Wait for media processing before preparing',409)
       check(!r||op==='reset'&&r.owner===u.id,'Stop the current take or use its operator')
       const [scene]=await q('SELECT * FROM scene WHERE id=$1',[r?.scene||b.id])
       check(scene,'Select a scene')

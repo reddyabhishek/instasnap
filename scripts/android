@@ -13,14 +13,14 @@ if [[ ! -x "$tool" ]]; then
   file="gradle-$version-bin.zip"
   url="https://services.gradle.org/distributions/$file"
   curl -fLsS "$url" -o ".private/$file"
-  expected="$(curl -fLsS "$url.sha256")"
+  expected=2ab2958f2a1e51120c326cad6f385153bb11ee93b3c216c5fccebfdfbb7ec6cb
   test "$(shasum -a 256 ".private/$file" | cut -d' ' -f1)" = "$expected"
   unzip -qo ".private/$file" -d .private
 fi
 if [[ "${1:-}" = release ]]; then
   test -f apps/android/app/src/set/res/raw/set_ca.crt || { echo 'Run bash scripts/cert HOST before releasing the set variant'; exit 1; }
-  bash scripts/signing-key
-  "$tool" -p apps/android --write-locks test assembleCloudRelease assembleSetRelease
+  test -s "${SIGNING_DIR:-.private/signing}/film.p12" && test -s "${SIGNING_DIR:-.private/signing}/password" || { echo "Restore the original signing key and password"; exit 1; }
+  "$tool" -p apps/android test assembleCloudRelease assembleSetRelease
   for variant in cloud set; do
     apk="apps/android/app/build/outputs/apk/$variant/release/app-$variant-release.apk"
     "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk"

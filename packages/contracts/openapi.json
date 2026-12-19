@@ -924,6 +924,41 @@
           }
         }
       }
+    },
+    "/admin/release/{variant}": {
+      "get": {
+        "operationId": "downloadSignedApk",
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "variant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "cloud",
+                "set"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Owner-only signed APK over HTTPS"
+          },
+          "default": {
+            "description": "Unavailable or unauthorized"
+          }
+        }
+      }
     }
   },
   "components": {

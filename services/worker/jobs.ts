@@ -8,8 +8,10 @@ import {convert} from './convert.ts'
 setInterval(()=>beat('media').catch(()=>{}),2000)
 for(;;){
   try{
-    const [a]=await transaction(q=>q(`UPDATE asset SET status='processing',tries=tries+1,lease=now()+interval '50 minutes'
-      WHERE id=(SELECT id FROM asset WHERE status='queued' OR (status='processing' AND lease<now()) ORDER BY created FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *`))
+    const [a]=await transaction(q=>q(`WITH idle AS (SELECT id FROM project WHERE run IS NULL FOR UPDATE SKIP LOCKED)
+      UPDATE asset SET status='processing',tries=tries+1,lease=now()+interval '50 minutes'
+      WHERE id=(SELECT id FROM asset WHERE (status='queued' OR (status='processing' AND lease<now()))
+      AND EXISTS (SELECT FROM idle) ORDER BY created FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *`))
     if(!a){
       await transaction(async q=>{
         const [retired]=await q('SELECT * FROM retired_asset WHERE removed IS NULL ORDER BY created FOR UPDATE SKIP LOCKED LIMIT 1')

@@ -1,17 +1,21 @@
 name: instasnap
 x-runtime: &runtime
   image: ${APP_IMAGE:-instasnap:1.0.0}
+  logging: &logs
+    driver: local
+    options: {max-size: "10m", max-file: "3"}
   restart: unless-stopped
   init: true
   environment:
     DATABASE_URL: postgres://film:${POSTGRES_PASSWORD:?missing database password}@db:5432/film
     ORIGIN: ${ORIGIN:-http://localhost:8080}
-    MEDIA_BUCKET: ${MEDIA_BUCKET:-}
+    MEDIA_BUCKET: ""
     AWS_REGION: ap-south-1
   volumes: ["media:/media-store"]
   security_opt: ["no-new-privileges:true"]
 services:
   db:
+    logging: *logs
     image: postgres:17.8-bookworm
     environment:
       POSTGRES_USER: film
@@ -27,6 +31,7 @@ services:
   api:
     <<: *runtime
     build: .
+    volumes: ["media:/media-store", "./.private/downloads:/crew:ro"]
     ports: ["127.0.0.1:8080:8080"]
     command: ["sh","-c","node services/api/migrate.ts && exec node services/api/server.ts"]
     depends_on:
@@ -50,6 +55,7 @@ services:
       api: { condition: service_healthy }
   caddy:
     profiles: [set]
+    logging: *logs
     image: caddy:2.10.2-alpine
     restart: unless-stopped
     ports: ["${SET_BIND:-443}:443"]

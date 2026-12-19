@@ -11,8 +11,8 @@ android {
         applicationId = "com.instasnap.film"
         minSdk = 29
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = providers.environmentVariable("VERSION_CODE").orElse("2").get().toInt()
+        versionName = "1.0.${versionCode!! - 1}"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {

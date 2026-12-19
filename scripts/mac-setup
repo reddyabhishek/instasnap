@@ -6,7 +6,8 @@ if [[ ! -x /opt/homebrew/opt/node@24/bin/node || ! -x /opt/homebrew/opt/ffmpeg/b
   brew install node@24 ffmpeg postgresql@17 openjdk@21
 fi
 export PATH="$(brew --prefix node@24)/bin:$PATH"
-npm install
+brew install age qrencode
+npm ci
 npx playwright install chromium
 if ! command -v docker >/dev/null; then brew install --cask docker-desktop; fi
 open -a Docker

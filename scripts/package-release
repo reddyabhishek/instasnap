@@ -1,0 +1,50 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+umask 077
+export PATH="/opt/homebrew/opt/node@24/bin:$PATH"
+sha="${1:?Supply a full verified source SHA}"
+[[ $sha =~ ^[a-f0-9]{40}$ && $sha = "$(git rev-parse HEAD)" ]]
+test -z "$(git status --porcelain)"
+test "$(gh run list -R reddyabhishek/instasnap --commit "$sha" --branch main --event push --workflow ci.yml --limit 1 --json conclusion --jq '.[0].conclusion')" = success
+export VERSION_CODE="${VERSION_CODE:-$(git rev-list --first-parent --count HEAD)}"
+[[ "$VERSION_CODE" =~ ^[1-9][0-9]{0,8}$ ]]
+mkdir -p .private/releases
+dir=".private/releases/$VERSION_CODE"
+mkdir "$dir"
+test "$VERSION_CODE" -gt "$(cat .private/latest-code 2>/dev/null || echo 1)"
+test -s .private/signing/film.p12 && test -s .private/signing/password
+export SIGNING_DIR="$PWD/.private/signing"
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+unset GOOGLE_APPLICATION_CREDENTIALS MEDIA_BUCKET
+bash scripts/android test assembleCloudRelease
+signcheck(){
+  apk="apps/android/app/build/outputs/apk/$1/release/app-$1-release.apk"
+  "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" > "$dir/$1.certificate"
+  cp "$apk" "$dir/$1.apk"
+}
+signcheck cloud
+if [[ -s .private/tls/host ]]; then
+  host=$(cat .private/tls/host)
+  bash scripts/cert "$host"
+  cmp .private/tls/ca.crt apps/android/app/src/set/res/raw/set_ca.crt
+  bash scripts/android assembleSetRelease
+  signcheck set
+  cmp "$dir/cloud.certificate" "$dir/set.certificate"
+  port=
+  if [[ "$host" == localhost ]]; then port=:8443; fi
+  for variant in cloud set; do
+    qrencode -o "$dir/$variant.png" "https://$host$port/api/v1/admin/release/$variant"
+  done
+fi
+docker build --build-arg "REVISION=$sha" -t "instasnap:$sha" .
+docker image inspect --format '{{.Id}}' "instasnap:$sha" > "$dir/image.id"
+git archive --format=tar "$sha" services/api/migrations packages/contracts/openapi.json > "$dir/schema.tar"
+npm sbom --sbom-format=cyclonedx --omit=dev > "$dir/libraries.json"
+cp apps/android/app/gradle.lockfile "$dir/android.lock"
+cp compose.yaml "$dir/compose.yaml"
+node scripts/manifest.mjs "$dir"
+cp artifacts/version.json "$dir/"
+(cd "$dir" && shasum -a 256 * > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+echo "$VERSION_CODE" > .private/latest-code
+echo "Private release $dir"

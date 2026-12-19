@@ -1,0 +1,24 @@
+name: Offline infrastructure validation
+on: [workflow_call, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - run: |
+          cd "$RUNNER_TEMP"
+          url=https://releases.hashicorp.com/terraform/1.13.5
+          file=terraform_1.13.5_linux_amd64.zip
+          curl -fsSLO "$url/$file"
+          curl -fsSL "$url/terraform_1.13.5_SHA256SUMS" | grep " $file$" | sha256sum -c -
+          unzip "$file" terraform
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - run: |
+          terraform -chdir=infra fmt -check
+          terraform -chdir=infra init -input=false -backend=false -lockfile=readonly
+          terraform -chdir=infra validate
+          python3 scripts/cost-model.py

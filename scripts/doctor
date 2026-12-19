@@ -1,0 +1,22 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+for tool in docker openssl age age-keygen python3 curl ffmpeg qrencode; do
+  command -v "$tool" >/dev/null || { echo "Missing $tool"; exit 1; }
+done
+docker compose version
+docker info --format 'Docker CPUs {{.NCPU}} RAM bytes {{.MemTotal}}'
+python3 - <<'PY'
+from shutil import disk_usage
+import os
+size=int(os.getenv("BUNDLE_GB","150"))
+free=disk_usage('.').free//10**9
+need=2*size+20
+print(f'Host available {free} GB. Two copies plus scratch require {need} GB.')
+if free<need:print("WARNING insufficient space for planned library")
+PY
+for cert in ca server; do
+  openssl x509 -in ".private/tls/$cert.crt" -noout -enddate -checkend 604800
+done
+openssl verify -CAfile .private/tls/ca.crt .private/tls/server.crt
+bash scripts/release-status
