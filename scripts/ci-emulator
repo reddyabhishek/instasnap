@@ -4,13 +4,29 @@ if [[ ! -e /dev/kvm ]]; then
   echo '::warning::KVM unavailable. Device tests pending.'
   exit 0
 fi
-sudo chmod 666 /dev/kvm
+sudo chown "$(id -u)" /dev/kvm
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+export ANDROID_AVD_HOME="$RUNNER_TEMP/instasnap-avds"
+mkdir -p "$ANDROID_AVD_HOME"
 image="system-images;android-35;google_apis;x86_64"
 sdkmanager "$image" emulator
-avdmanager create avd -n ci -k "$image" <<< no
-emulator -avd ci -no-window -noaudio -no-boot-anim -no-snapshot -gpu swiftshader -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
+avdmanager create avd -n ci -k "$image" -p "$ANDROID_AVD_HOME/ci.avd" <<< no
+test -s "$ANDROID_AVD_HOME/ci.avd/config.ini"
+if [[ ! -s "$ANDROID_AVD_HOME/ci.ini" ]]; then
+  printf 'avd.ini.encoding=UTF-8\npath=%s/ci.avd\ntarget=android-35\n' "$ANDROID_AVD_HOME" >"$ANDROID_AVD_HOME/ci.ini"
+fi
+emulator -list-avds | grep -Fx ci
+adb start-server
+emulator -avd ci -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader -no-metrics -partition-size 2048 > "$RUNNER_TEMP/emulator.log" 2>&1 &
 pid=$!
-trap 'if [[ $? != 0 ]]; then tail -60 "$RUNNER_TEMP/emulator.log"; fi; kill "$pid" || true' EXIT
-timeout 300 bash -c 'adb wait-for-device; until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
-bash scripts/android connectedCloudDebugAndroidTest
+trap 'if [[ $? != 0 ]]; then tail -60 "$RUNNER_TEMP/emulator.log"; fi; kill "$pid" 2>/dev/null || true' EXIT
+for attempt in {1..100}; do
+  kill -0 "$pid"
+  if timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; then
+    adb shell input keyevent 82
+    bash scripts/android connectedCloudDebugAndroidTest
+    exit 0
+  fi
+  sleep 3
+done
+exit 124
