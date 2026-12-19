@@ -108,6 +108,7 @@ test('AC18/19 explicit refresh steps and first publication binding',()=>{
 test('AC22/23 replay guards, preflight and cue validation',()=>{
  const {s,config,device}=setup(),r=prepare({config,baseline:s},0,'o').run
  assert.equal(ready(r,[device],0).length,0)
+ assert.deepEqual(ready(r,[{...device,androidVersionCode:42}],0),[])
  assert.ok(ready({...r,permissions:['camera']},[{...device,epoch:0,build:2,free:0}],7000).length>=5)
  assert.throws(()=>timeline(s,{...config,cues:[{op:'eval'}]}))
  assert.throws(()=>control(s,r,'arm','other',0,[device]))

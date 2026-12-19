@@ -108,7 +108,7 @@ export async function apply(q:Query,p:Row,u:Row,b:Row,bytes?:Buffer):Promise<Row
       get(s[b.table],b.ref).hidden=!!b.hidden;break
     }
     case 'pushTest':{
-      check(!r&&process.env.GOOGLE_APPLICATION_CREDENTIALS,'Configure native push outside a take')
+      check(!r&&process.env.PUSH_ENABLED==='true','Configure native push outside a take')
       const [d]=await q('SELECT s.hash,s.account FROM session s JOIN device d ON d.id=s.device WHERE d.id=$1 AND d.project=$2 AND NOT d.revoked AND s.push IS NOT NULL AND s.until_at>now()',[b.id,p.id])
       check(d,'No registered phone session')
       const alert=get(s.alerts,b.alert)

@@ -8,9 +8,9 @@ sudo chmod 666 /dev/kvm
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
 image="system-images;android-35;google_apis;x86_64"
 sdkmanager "$image" emulator
-echo no | avdmanager create avd -n ci -k "$image"
-emulator -avd ci -no-window -noaudio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+avdmanager create avd -n ci -k "$image" <<< no
+emulator -avd ci -no-window -noaudio -no-boot-anim -no-snapshot -gpu swiftshader -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
 pid=$!
-trap 'kill "$pid" || true' EXIT
+trap 'if [[ $? != 0 ]]; then tail -60 "$RUNNER_TEMP/emulator.log"; fi; kill "$pid" || true' EXIT
 timeout 300 bash -c 'adb wait-for-device; until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
 bash scripts/android connectedCloudDebugAndroidTest

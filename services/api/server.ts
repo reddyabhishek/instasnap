@@ -161,7 +161,7 @@ for(const admin of [true,false]){
         result.assets=await q('SELECT * FROM asset ORDER BY created DESC')
         if(u.role==='owner')result.backups=await q('SELECT backup,count(*) AS files FROM backup_asset GROUP BY backup ORDER BY backup DESC')
         result.admins=await q("SELECT id,login,role FROM account WHERE role!='actor'")
-        result.push=!!process.env.GOOGLE_APPLICATION_CREDENTIALS
+        result.push=process.env.PUSH_ENABLED==='true'
         result.delivery=await q('SELECT id,status,created FROM delivery ORDER BY created DESC LIMIT 30')
       }else{
         const ids=accessible(p.state,u.id,at)

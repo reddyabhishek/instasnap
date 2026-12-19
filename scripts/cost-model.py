@@ -26,6 +26,10 @@ for name, (qty, price) in rates.items():
     total += qty * D(price)
     print(name, qty, qty * D(price))
 print("Gross USD", total, "excluding transfer", total - 500 * D("0.1093"))
+for months in (1, 2):
+    print("With full unused shared transfer in", months, "months",total-months*100*D("0.1093"))
+print("Smaller 2 GiB VM, same storage and two months of free transfer",
+      total-200*D("0.1093")-hours*(D("0.10075")-D("0.0224")))
 print("Local only: incremental AWS gross, credits consumed, out of pocket", 0, 0, 0)
 print("Local two copies plus scratch GB", 2*(100+50)+20,
       "11 full backup points GB before DB", (7+4)*(100+50))

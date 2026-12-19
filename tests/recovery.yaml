@@ -1,6 +1,6 @@
 services:
   api:
     ports: !override []
-    volumes: !override ["media:/media-store"]
+    volumes: !override ["media:/media-store", "${FIXTURE_DIR:?}downloads:/crew:ro"]
   caddy:
     ports: !override ["127.0.0.1:19443:443"]

@@ -211,7 +211,8 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
         "epoch" to epoch,"cached" to cached,"foreground" to foreground,"screen" to screen.name,"remote" to remote,
         "camera" to permit(Manifest.permission.CAMERA),"mic" to permit(Manifest.permission.RECORD_AUDIO),
         "flash" to activity.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH),
-        "build" to BuildConfig.VERSION_CODE,"free" to activity.filesDir.usableSpace,"os" to Build.VERSION.RELEASE,"model" to Build.MODEL,
+        // The v1 server reads build as the cue protocol. Keep it stable across APK updates.
+        "build" to 1,"androidVersionCode" to BuildConfig.VERSION_CODE,"free" to activity.filesDir.usableSpace,"os" to Build.VERSION.RELEASE,"model" to Build.MODEL,
         "battery" to activity.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),
         "width" to activity.resources.configuration.screenWidthDp,"uncertainty" to uncertainty,"push" to vault.get("push"),"cursor" to data.s("cursor"))
     suspend fun listen(){

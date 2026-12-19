@@ -82,6 +82,8 @@ manifest_sql="""SELECT json_build_object(
  'pending',(SELECT count(*) FROM asset WHERE status<>'ready')) FROM project"""
 
 def backup():
+    if 'BACKUP_ROOT' in os.environ and not store.is_dir():
+        sys.exit("Backup destination offline")
     if not keyfile.exists():
         if list(store.glob('*/db.age')):
             sys.exit("Restore backup identity first")
@@ -249,9 +251,11 @@ def rollout():
         if cmd=='deploy':
             downloads=home/'downloads'
             downloads.mkdir(exist_ok=True)
+            downloads.chmod(0o755)  # Parent .private is 0700. Container user needs traversal.
             for apk in release.glob('*.apk'):
                 temp=downloads/(apk.name+'.new')
                 shutil.copyfile(apk,temp)
+                temp.chmod(0o644)
                 temp.replace(downloads/apk.name)
         print('Local rollout verified',target)
     except Exception:

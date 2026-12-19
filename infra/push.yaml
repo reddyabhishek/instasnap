@@ -1,0 +1,17 @@
+services:
+  api:
+    environment:
+      PUSH_ENABLED: "true"
+  push:
+    image: ${APP_IMAGE:?Use the verified local release}
+    command: ["node","services/worker/push.ts"]
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://film:${POSTGRES_PASSWORD:?}@db:5432/film
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/firebase
+    secrets: [firebase]
+    depends_on:
+      api: {condition: service_healthy}
+secrets:
+  firebase:
+    file: ./.private/firebase-server.json

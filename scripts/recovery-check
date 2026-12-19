@@ -8,6 +8,10 @@ export FIXTURE_DIR=".private/$CREW_STAGE/" FIXTURE_URL=https://localhost:19443
 export NODE_EXTRA_CA_CERTS="$PWD/.private/tls/ca.crt" ORIGIN="$FIXTURE_URL"
 unset POSTGRES_PASSWORD BACKUP_ROOT MEDIA_BUCKET GOOGLE_APPLICATION_CREDENTIALS
 mkdir "$FIXTURE_DIR"
+mkdir "${FIXTURE_DIR}downloads"
+for variant in set cloud; do printf 'neutral fixture' > "${FIXTURE_DIR}downloads/$variant.apk"; done
+chmod 755 "${FIXTURE_DIR}downloads"
+chmod 644 "${FIXTURE_DIR}downloads/"*.apk
 printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 32)" > "$FIXTURE_DIR/env"
 openssl rand -hex 16 > "$FIXTURE_DIR/owner"
 openssl rand -hex 8 > "$FIXTURE_DIR/actor"

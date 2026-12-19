@@ -1,0 +1,8 @@
+#!/bin/bash
+set -u
+cd "$(dirname "$0")/.."
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+while true; do
+  python3 scripts/crew.py watch || echo "ALERT local readiness or backup failure. Check the crew host." >&2
+  sleep 60
+done

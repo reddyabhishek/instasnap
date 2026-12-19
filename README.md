@@ -10,7 +10,7 @@ Use Terminal in the project folder. The setup script installs local Homebrew dep
 cd ~/Documents/InstaSnap
 bash scripts/mac-setup
 export PATH="/opt/homebrew/opt/node@24/bin:$PATH"
-bash scripts/verify localhost
+bash scripts/verify
 bash scripts/start set localhost
 bash scripts/owner compose
 ```
@@ -26,7 +26,8 @@ For LAN operation, reserve the laptop's address. Archive the localhost TLS direc
 ```sh
 bash scripts/start set SET_HOST
 bash scripts/owner compose
-bash scripts/android release
+bash scripts/package-release "$(git rev-parse HEAD)"
+bash scripts/deploy "$(cat .private/latest-code)"
 bash scripts/device install
 ```
 
@@ -36,7 +37,7 @@ Successful release builds produce apps/android/app/build/outputs/apk/set/release
 
 The public source target is [reddyabhishek/instasnap](https://github.com/reddyabhishek/instasnap). Local film documents including docs/PRD.md, private keys, databases, media, environments and rehearsal screenshots stay excluded. For the original workspace with artifacts/instasnap.bundle, bash scripts/repository push attaches the reviewed history, checks the owner, origin and public visibility, and uses a normal fast-forward push. It stops if remote history differs. A normal clone uses standard Git.
 
-The separately supplied InstaSnap_Codex_Deployment_Prompt.md is the entry point for a later, authorised deployment. Read it before using infra. No cloud service has been created. Terraform is a partial skeleton requiring existing network, instance role and AMI inputs. The SSM hook in infra/deploy.sh only works after host setup. Keep Actions signing environments restricted to trusted main-branch commits and approved maintainers. Never store production secrets in PR workflows.
+The [free-tier plan](docs/free-tier-deployment-plan.md) supersedes earlier deployment instructions. Cloud provisioning and manual cloud deployments are disabled. The [shoot checklist](docs/shoot-checklist.md) covers the disconnected workflow. Use [local release procedures](docs/rollback.md) for packaging and updates. Public CI never receives the signing identity. A signed set build requires the correct host CA.
 
 ## Guides
 

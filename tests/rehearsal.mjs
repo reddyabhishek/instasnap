@@ -41,6 +41,13 @@ if(cmd==='seed'){
 }
 if(cmd==='recovery'){
  const before=await sync()
+ for (const variant of ['set','cloud']) {
+   const url=process.env.FIXTURE_URL+'/api/v1/admin/release/'+variant
+   assert.equal((await fetch(url)).status,401)
+   const apk=await fetch(url,{headers:{cookie}})
+   assert.equal(apk.status,200)
+   assert.equal(await apk.text(),'neutral fixture')
+ }
  assert.equal(before.state.messages.length,5)
  assert.equal(before.state.posts.length,1)
  assert.equal(before.state.profiles.length,2)

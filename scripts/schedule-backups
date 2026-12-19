@@ -1,0 +1,32 @@
+#!/bin/bash
+# macOS, current login session only. Keep state and logs off the public tree.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+umask 077
+test "$(uname -s)" = Darwin
+label=com.instasnap.crewbackup
+domain="gui/$(id -u)"
+case "${1:-status}" in
+  start)
+    python3 - <<'PY'
+import os, plistlib, shutil
+from pathlib import Path
+base=Path.cwd()
+env={'PATH':os.environ['PATH'],'HOME':str(Path.home())}
+if 'BACKUP_ROOT' in os.environ:
+    root=Path(os.environ['BACKUP_ROOT'])
+    if not root.is_absolute() or not root.is_dir():
+        raise SystemExit("Mount secure backup destination first")
+    env['BACKUP_ROOT']=str(root)
+with (base/'.private/backup.plist').open('wb') as f:
+    plistlib.dump(dict(Label='com.instasnap.crewbackup',StartInterval=60,RunAtLoad=True,
+        WorkingDirectory=str(base),EnvironmentVariables=env,
+        ProgramArguments=[shutil.which('python3'),str(base/'scripts/crew.py'),'watch'],
+        StandardErrorPath=str(base/'.private/backup-alerts.log'),
+        StandardOutPath='/dev/null'),f)
+PY
+    launchctl bootstrap "$domain" "$PWD/.private/backup.plist";;
+  stop) launchctl bootout "$domain/$label";;
+  status) launchctl print "$domain/$label" | grep -E 'state =|last exit code|runs =|interval =';;
+  *) exit 64;;
+esac

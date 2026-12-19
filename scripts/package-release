@@ -30,7 +30,7 @@ if [[ -s .private/tls/host ]]; then
   cmp .private/tls/ca.crt apps/android/app/src/set/res/raw/set_ca.crt
   bash scripts/android assembleSetRelease
   signcheck set
-  cmp "$dir/cloud.certificate" "$dir/set.certificate"
+  cmp <(grep 'certificate SHA-256 digest' "$dir/cloud.certificate") <(grep 'certificate SHA-256 digest' "$dir/set.certificate")
   port=
   if [[ "$host" == localhost ]]; then port=:8443; fi
   for variant in cloud set; do

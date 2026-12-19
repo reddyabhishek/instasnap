@@ -18,6 +18,7 @@ if [[ ! -x "$tool" ]]; then
   unzip -qo ".private/$file" -d .private
 fi
 if [[ "${1:-}" = release ]]; then
+  export VERSION_CODE="${VERSION_CODE:-$(git rev-list --first-parent --count HEAD)}"
   test -f apps/android/app/src/set/res/raw/set_ca.crt || { echo 'Run bash scripts/cert HOST before releasing the set variant'; exit 1; }
   test -s "${SIGNING_DIR:-.private/signing}/film.p12" && test -s "${SIGNING_DIR:-.private/signing}/password" || { echo "Restore the original signing key and password"; exit 1; }
   "$tool" -p apps/android test assembleCloudRelease assembleSetRelease
