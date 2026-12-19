@@ -15,4 +15,4 @@ export JAVA_HOME="$(brew --prefix openjdk@21)/libexec/openjdk.jdk/Contents/Home"
 export ANDROID_HOME="$HOME/Library/Android/sdk"
 mkdir -p "$ANDROID_HOME"
 sdkmanager --sdk_root="$ANDROID_HOME" --licenses
-sdkmanager --sdk_root="$ANDROID_HOME" 'platform-tools' 'platforms;android-37' 'build-tools;36.0.0' emulator 'system-images;android-37;google_apis;arm64-v8a'
+sdkmanager --sdk_root="$ANDROID_HOME" 'platform-tools' 'platforms;android-37.0' 'build-tools;36.0.0' emulator 'system-images;android-37.0;google_apis;arm64-v8a'

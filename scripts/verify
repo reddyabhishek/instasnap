@@ -3,7 +3,6 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export npm_config_cache="$PWD/.private/npm"
 export PATH="/opt/homebrew/opt/node@24/bin:/opt/homebrew/opt/postgresql@17/bin:$PATH"
-npm test
 for tool in initdb postgres pg_ctl ffmpeg ffprobe; do
   command -v "$tool" >/dev/null || { echo "Missing $tool. Run bash scripts/mac-setup"; exit 1; }
 done

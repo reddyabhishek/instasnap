@@ -7,6 +7,7 @@ command -v adb >/dev/null || { echo 'Install platform-tools';exit 1; }
 adb get-state
 case "${1:-check}" in
   install)
+    if [[ -f .private/tls/host && "$(cat .private/tls/host)" = localhost ]]; then adb reverse tcp:8443 tcp:8443; fi
     adb install -r apps/android/app/build/outputs/apk/set/release/app-set-release.apk
     adb shell am start -n com.instasnap.film.set/com.instasnap.film.MainActivity
     ;;

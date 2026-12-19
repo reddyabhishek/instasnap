@@ -5,7 +5,7 @@ export PATH="/opt/homebrew/opt/node@24/bin:$PATH"
 if [[ -d /opt/homebrew/opt/openjdk@21 ]]; then export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home; fi
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 export GRADLE_USER_HOME="${GRADLE_USER_HOME:-$PWD/.private/gradle}"
-[[ -f "$ANDROID_HOME/platforms/android-37/android.jar" ]] || { echo 'Install Android SDK platform 37 using scripts/mac-setup'; exit 1; }
+[[ -f "$ANDROID_HOME/platforms/android-37.0/android.jar" ]] || { echo 'Install Android SDK platform 37 using scripts/mac-setup'; exit 1; }
 version=9.4.1
 tool="$PWD/.private/gradle-$version/bin/gradle"
 if [[ ! -x "$tool" ]]; then

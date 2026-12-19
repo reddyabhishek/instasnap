@@ -52,7 +52,7 @@ services:
     profiles: [set]
     image: caddy:2.10.2-alpine
     restart: unless-stopped
-    ports: ["443:443"]
+    ports: ["${SET_BIND:-443}:443"]
     volumes:
       - ./infra/Caddyfile:/etc/caddy/Caddyfile:ro
       - ./.private/tls/server.crt:/etc/tls/server.crt:ro

@@ -32,3 +32,12 @@ docs/private/
 *service-account*.json
 firebase-*.json
 apps/android/app/src/*/res/values/firebase.xml
+
+.kotlin/
+*.tar
+*.crt
+*.csr
+*.m4a
+*.webm
+*.aac
+*.docx
