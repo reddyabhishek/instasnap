@@ -96,6 +96,12 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
     var blocked by mutableStateOf(vault.get("run").isNotBlank())
     var online by mutableStateOf(false)
     var streaming by mutableStateOf(false)
+    var requests=MediaRequests()
+    var verified by mutableStateOf("")
+    var cacheError by mutableStateOf("")
+    var presented=0
+    var itemIndex=0
+    var ducked by mutableStateOf(false)
     var cached by mutableStateOf(false)
     var pulse by mutableLongStateOf(0)
     var clock=0L
@@ -105,7 +111,10 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
     var active by mutableStateOf("")
     var pending by mutableIntStateOf(0)
     var failed by mutableIntStateOf(0)
-    var banner by mutableStateOf<J?>(null)
+    val banners=mutableStateListOf<J>()
+    var banner:J?
+        get()=banners.lastOrNull()
+        set(v){if(v==null)banners.clear()else{banners.add(v);while(banners.size>3)banners.removeAt(0)}}
     var projected by mutableStateOf<J?>(null)
     var projectionCursor=""
     var direction=""
@@ -116,14 +125,33 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
     val state get()=projected?:data.row("state")
     val run get()=data.row("run")
     val phase get()=run.s("phase")
-    val filming get()=phase in listOf("Armed","Running","Paused")
+    val filming get()=phase in listOf("Armed","Running","Paused","Completed")
     val epoch get()=data.optInt("epoch")
     fun rows(k:String)=state.list(k)
     fun find(k:String,id:String)=rows(k).firstOrNull{it.uid==id}?:J()
     fun name(id:String)=find("profiles",id).s("username")
     fun feed(k:String)=rows("feeds").firstOrNull{it.s("name")==k}?:J()
     fun ordered(k:String)=feed(k).list("entries").mapNotNull{e->find("posts",e.s("post")).takeIf{it.uid.isNotEmpty()}}
-    fun file(id:String,type:String="play"):File?{cache;return if(id.isEmpty())null else link.local(id,type).takeIf{it.exists()}}
+    fun file(id:String,type:String="play"):File?{
+        cache
+        if(id.isEmpty())return null
+        val f=link.local(id,type)
+        if(f.exists())return f
+        requests.need(id,type)
+        return null
+    }
+    fun direct(cmd:J){
+        direction=cmd.uid
+        history.clear();sheet=""
+        val route=cmd.s("route").ifEmpty{"Home"}
+        val next=Screen(route,cmd.s("ref"))
+        itemIndex=cmd.optInt("index",0)
+        positions[next.key]=itemIndex.toLong()+if(route=="Home"&&itemIndex>0)1 else 0
+        val tag=if(route=="Post")next.ref else ordered(route).getOrNull(itemIndex)?.uid
+        if(tag!=null)positions[tag]=cmd.optLong("seek",0)
+        playing=!cmd.optBoolean("paused")
+        screen=next
+    }
     fun readDate(at:Long,pattern:String="d MMM yyyy"):String=Instant.ofEpochMilli(at).atZone(ZoneId.of(state.row("settings").s("zone").ifBlank{"Asia/Kolkata"})).format(DateTimeFormatter.ofPattern(pattern))
     fun now()=SystemClock.elapsedRealtime()+clock
     fun go(route:String,id:String="",root:Boolean=false){
@@ -137,7 +165,7 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
     fun edge(kind:String,item:String)=rows("edges").any{it.s("kind")==kind&&it.s("ref")==item&&it.s("author")==me}
     fun toggle(kind:String,item:String,on:Boolean=!edge(kind,item))=act("edge","kind" to kind,"ref" to item,"on" to on)
     fun act(op:String,vararg pairs:Pair<String,Any?>){
-        val b=obj("op" to op,"epoch" to epoch,*pairs)
+        val b=obj("op" to op,"epoch" to epoch,"project" to data.s("project"),"take" to run.uid,*pairs)
         val user=me
         val key=uuid()
         scope.launch {
@@ -146,7 +174,7 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
                     synchronized(link){if(link.me==user)link.api("/actions",b,key)}
                 }
                 refresh++
-            }catch(e:IOException){if(user==me&&op !in listOf("refresh","open"))link.enqueue(b,keyOverride=key)}
+            }catch(e:IOException){if(user==me&&epoch==b.optInt("epoch"))link.enqueue(b,keyOverride=key)}
             catch(e:Exception){notice=e.message.orEmpty()}
         }
     }
@@ -157,7 +185,7 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
                 withContext(Dispatchers.IO){synchronized(link){work()}}
                 activity.getSystemService(NotificationManager::class.java).cancelAll()
                 data=J();projected=null;history.clear();versions="";positions.clear();lastEpoch=-1;draft.clear()
-                me=link.me;screen=Screen("Home");sheet="";notice="";banner=null;blocked=false
+                requests=MediaRequests();verified="";cached=false;me=link.me;screen=Screen("Home");sheet="";notice="";banner=null;blocked=false
                 refresh++
             }catch(e:Exception){notice=if(e is Failure||e is IllegalArgumentException)e.message.orEmpty() else "Couldn’t connect. Try again."}
             loading=false
@@ -178,7 +206,9 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
         }
     }
     fun permit(permission:String)=activity.checkSelfPermission(permission)==PackageManager.PERMISSION_GRANTED
-    fun info()=obj("epoch" to epoch,"cached" to cached,"foreground" to foreground,"screen" to screen.name,"remote" to remote,
+    fun info()=obj("manifest" to verified,"cacheError" to cacheError,"blocked" to blocked,
+        "presented" to presented,"review" to failed,"index" to itemIndex,"seek" to (player?.currentPosition?:0),
+        "epoch" to epoch,"cached" to cached,"foreground" to foreground,"screen" to screen.name,"remote" to remote,
         "camera" to permit(Manifest.permission.CAMERA),"mic" to permit(Manifest.permission.RECORD_AUDIO),
         "flash" to activity.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH),
         "build" to BuildConfig.VERSION_CODE,"free" to activity.filesDir.usableSpace,"os" to Build.VERSION.RELEASE,"model" to Build.MODEL,
@@ -224,31 +254,34 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
     suspend fun update(){
         val user=me
         val result=withContext(Dispatchers.IO){link.api("/sync"+versions)}
-        if(result.uid!=me||user!=me)return
+        if(result.uid!=me||user!=me||result.s("project")!=vault.get("project")||result.optInt("epoch")<lastEpoch)return
         val fresh=result.row("run")
         val newEpoch=result.optInt("epoch")
         if(newEpoch!=lastEpoch){
             if(lastEpoch>=0||fresh.uid.isNotEmpty()){
-                go(fresh.s("route").ifEmpty{"Home"},fresh.s("ref"),true)
-                positions.clear();banner=null;active="";muted=fresh.optBoolean("mute")
+                data=result;projected=null;projectionCursor="";pulse=0L
+                draft.clear();ref="";presented=0
+                kind=fresh.s("kind").ifEmpty{"Post"}
+                positions.clear();direct(fresh);banner=null;active="";muted=fresh.optBoolean("mute")
                 activity.getSystemService(NotificationManager::class.java).cancelAll()
             }
-            cached=false;direction=""
-            if(fresh.uid.isBlank()||lastEpoch>=0&&fresh.s("phase")=="Prepared")blocked=false
+            cached=false;verified="";cacheError="";direction="";requests=MediaRequests();uncertainty=Long.MAX_VALUE
+            if(fresh.uid.isBlank()||fresh.s("phase")=="Prepared"&&fresh.uid!=vault.get("run"))blocked=false
             lastEpoch=newEpoch
         }
         if(data.length()>0&&result.row("state").row("settings").optInt("apply")!=state.row("settings").optInt("apply")){
             versions="";refresh++
         }else versions=if(fresh.uid.isBlank())result.row("state").list("feeds").joinToString("&","?"){it.s("name")+"="+it.uid}else ""
-        if(projected!=null||result.optLong("at")/60000!=data.optLong("at")/60000||data.s("cursor")!=result.s("cursor")||data.length()==0||versions=="?"||result.row("state").optJSONArray("feeds").toString()!=state.optJSONArray("feeds").toString()){
+        if(newEpoch!=data.optInt("epoch")||data===result||projected!=null||result.optLong("at")/60000!=data.optLong("at")/60000||data.s("cursor")!=result.s("cursor")||data.length()==0||versions=="?"||result.row("state").optJSONArray("feeds")?.toString()!=state.optJSONArray("feeds")?.toString()){
             data=result;projected=null;projectionCursor=""
-            withContext(Dispatchers.IO){File(link.dir,"snapshot").writeText(result.toString())}
+            withContext(Dispatchers.IO){val dir=link.dir
+                val temp=File(dir,"snapshot.tmp");temp.writeText(result.toString());temp.renameTo(File(dir,"snapshot"))}
         }else data.put("at",result.optLong("at"))
         if(vault.get("run")!=fresh.uid){vault.put("run",fresh.uid)}
         if(fresh.uid==""&&blocked)blocked=false
-        val cmd=fresh.row("direction")
-        if(!blocked&&cmd.uid.isNotBlank()&&cmd.uid!=direction&&(remote||cmd.s("op")=="wall")){
-            direction=cmd.uid;go(cmd.s("route"),cmd.s("ref"),true)
+        val cmd=fresh.row("directions").row(vault.get("device"))
+        if(!blocked&&phase in listOf("Running","Paused","Completed")&&cmd.uid.isNotBlank()&&cmd.uid!=direction&&(remote||cmd.s("op")=="wall")){
+            direct(cmd)
         }
         online=true
         val jobs=link.dir.listFiles().orEmpty()
@@ -266,7 +299,7 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
         life.lifecycle.addObserver(obs)
         onDispose{life.lifecycle.removeObserver(obs)}
     }
-    val immersive=m.filming&&(m.run.optBoolean("propHeader")||m.screen.name in listOf("Dark","Wall"))
+    val immersive=m.run.uid.isNotEmpty()&&(m.run.optBoolean("propHeader")||m.screen.name in listOf("Dark","Wall"))
     DisposableEffect(m.filming,immersive){
         if(m.filming)win.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if(immersive)WindowCompat.getInsetsController(win,win.decorView).hide(WindowInsetsCompat.Type.systemBars())
@@ -280,7 +313,10 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
         val saved=File(m.link.dir,"snapshot")
         if(saved.exists())runCatching{
             val previous=J(saved.readText())
-            if(previous.uid==m.me){m.data=previous;m.lastEpoch=previous.optInt("epoch")}
+            if(previous.uid==m.me&&previous.s("project")==m.vault.get("project")){
+                m.data=previous;m.lastEpoch=previous.optInt("epoch")
+                if(previous.row("run").uid.isNotBlank())m.blocked=true
+            }
         }
         m.link.dir.listFiles().orEmpty().filter{it.extension=="job"}.forEach(m.link::schedule)
         var pause=300L
@@ -289,7 +325,7 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
                 m.update()
                 pause=300
             }catch(e:IOException){m.online=false;pause=min(10000,pause*2)}
-            catch(e:Failure){if(e.status==401){m.me="";m.notice="Sign in again";break}}
+            catch(e:Failure){if(e.status==401||e.status==403){m.me="";m.data=J();m.projected=null;m.notice="Sign in again";break}}
             val before=m.refresh
             val sleep=when{!m.foreground->10000L;!m.online->pause;m.streaming->2000L;m.filming->220L;else->450L}
             withTimeoutOrNull(sleep){while(m.refresh==before)delay(50)}
@@ -303,35 +339,7 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
             delay(if(m.run.uid.isEmpty())10000 else 2000)
         }
     }
-    LaunchedEffect(m.me,m.epoch,m.data.optJSONArray("assets")?.length(),m.online,m.run.uid){
-        if(m.me.isBlank()||!m.online)return@LaunchedEffect
-        val assets=m.data.list("assets")
-        val required=assets.sumOf{asset->listOf("play","poster","small").sumOf{type->
-            if(m.link.local(asset.uid,type).exists())0L else asset.row("versions").row(type).optLong("size")
-        }}
-        if(m.run.uid!=""&&required>m.link.dir.usableSpace-2147483648L){m.cached=false;return@LaunchedEffect}
-        if(m.run.uid==""){
-            val keep=assets.map{it.uid}.toSet()
-            val managed=m.link.dir.listFiles().orEmpty().filter{it.name.substringAfterLast('-') in listOf("play","small","poster")}
-            var bytes=managed.sumOf{it.length()}
-            for(file in managed.sortedBy{it.lastModified()}){
-                if(file.name.substringBeforeLast('-') !in keep||bytes>4294967296L){
-                    val size=file.length()
-                    if(file.delete())bytes-=size
-                }
-            }
-        }
-        var success=true
-        for(a in assets){
-            for(type in listOf("poster","play","small")){
-                try{withContext(Dispatchers.IO){m.link.fetch(a,type)};m.cache++}
-                catch(e:IOException){success=false}
-                catch(e:IllegalStateException){success=false}
-            }
-        }
-        m.cached=success&&m.data.length()>0
-        if(!success){delay(3000);m.online=false}
-    }
+    MediaCache(m)
     LaunchedEffect(m.activity.destination,m.data){
         val dest=m.activity.destination
         if(dest.isNotEmpty()&&m.data.length()>0){

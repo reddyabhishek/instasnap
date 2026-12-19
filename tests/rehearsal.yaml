@@ -1,0 +1,5 @@
+services:
+  api:
+    ports: !override ["127.0.0.1:18191:8080"]
+  caddy:
+    ports: !override ["127.0.0.1:9443:443"]

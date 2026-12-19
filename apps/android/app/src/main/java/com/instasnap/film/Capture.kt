@@ -85,9 +85,12 @@ fun recover(m:Model){
     }
     val gallery=rememberLauncherForActivityResult(PickMultipleVisualMedia(10)){uris->importFiles(m,uris){review(m,it)}}
     val capture=remember{ImageCapture.Builder().build()}
-    val recorder=remember{
+    val mirror=m.run.optBoolean("mirror")
+    val recorder=remember(mirror){
         val quality=QualitySelector.fromOrderedList(listOf(Quality.FHD,Quality.HD),FallbackStrategy.lowerQualityOrHigherThan(Quality.HD))
-        VideoCapture.withOutput(Recorder.Builder().setQualitySelector(quality).build())
+        VideoCapture.Builder(Recorder.Builder().setQualitySelector(quality).build())
+            .setMirrorMode(if(mirror)MirrorMode.MIRROR_MODE_ON_FRONT_ONLY else MirrorMode.MIRROR_MODE_OFF)
+            .setTargetFrameRate(android.util.Range(30,30)).build()
     }
     DisposableEffect(front,video,allowed){
         var disposed=false
@@ -198,7 +201,13 @@ fun duration(file:File)=runCatching{
         }
         Box(Modifier.fillMaxWidth().height(336.dp).background(Black)){
             if(video)Movie(m,edit?:source,"review-"+source.name,true,crop=="reel")
-            else Photo(source,Modifier.fillMaxSize(),crop=="fit")
+            else if(m.draft.size>1){
+                val pages=androidx.compose.foundation.pager.rememberPagerState{m.draft.size}
+                androidx.compose.foundation.pager.HorizontalPager(pages,Modifier.fillMaxSize()){i->
+                    Photo(m.draft.getOrNull(i),Modifier.fillMaxSize(),crop=="fit")
+                }
+                Text("${pages.currentPage+1}/${m.draft.size}",Modifier.align(Alignment.TopEnd).padding(12.dp),color=White)
+            }else Photo(source,Modifier.fillMaxSize(),crop=="fit")
         }
         Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             if(prepared.isEmpty()){

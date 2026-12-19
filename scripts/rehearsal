@@ -1,0 +1,20 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+umask 077
+test "$(cat .private/tls/host)" = localhost
+export ORIGIN=https://localhost:9443 APP_IMAGE=instasnap:rehearsal
+unset MEDIA_BUCKET GOOGLE_APPLICATION_CREDENTIALS POSTGRES_PASSWORD
+dir=.private/rehearsal
+mkdir -p "$dir"
+if [[ ! -f "$dir/env" ]]; then
+  printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 32)" > "$dir/env"
+  openssl rand -hex 16 > "$dir/owner"
+  openssl rand -hex 8 > "$dir/actor"
+fi
+rehearsal_compose(){ docker compose -f compose.yaml -f tests/rehearsal.yaml -p instasnap-rehearsal --env-file "$dir/env" --profile set "$@"; }
+if [[ "${1:-}" = stop ]]; then rehearsal_compose stop; exit; fi
+rehearsal_compose up -d --build --wait
+if [[ "$(rehearsal_compose exec -T db psql -U film -Atc "select count(*) from account where role='owner'")" = 0 ]]; then
+  tr -d '\n' < "$dir/owner" | rehearsal_compose exec -T api node services/api/migrate.ts owner testcrew
+fi

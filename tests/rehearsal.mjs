@@ -1,0 +1,60 @@
+import {readFileSync,writeFileSync} from 'node:fs'
+import {execFileSync} from 'node:child_process'
+import {randomUUID,createHash,randomInt} from 'node:crypto'
+import {setTimeout as wait} from 'node:timers/promises'
+import assert from 'node:assert/strict'
+const dir='.private/rehearsal/'
+const secret=name=>readFileSync(dir+name,'utf8').trim()
+const save=(name,value)=>writeFileSync(dir+name,value,{mode:0o600})
+const cmd=process.argv[2]
+let cookie=''
+async function api(path,b,extra={}){
+ const bytes=Buffer.isBuffer(b)
+ const res=await fetch('https://localhost:9443/api/v1'+path,{redirect:'error',method:bytes?'PUT':b?'POST':'GET',headers:{cookie,'X-InstaSnap':'1','Idempotency-Key':randomUUID(),...(b?{'Content-Type':bytes?'application/octet-stream':'application/json'}:{}),...extra},body:bytes?b:b?JSON.stringify(b):undefined})
+ if(path==='/login')cookie=res.headers.getSetCookie().map(c=>c.split(';')[0]).join('; ')
+ const data=await res.json()
+ if(!res.ok)throw Error(data.message)
+ return data
+}
+await api('/login',{login:'testcrew',password:secret('owner')})
+const sync=()=>api('/admin/sync')
+async function act(op,b={}){
+ const d=await sync()
+ return api('/admin/actions',{op,...b,epoch:d.epoch,take:d.run?.id,expected_revision:d.revision})
+}
+if(cmd==='seed'){
+ const d=await sync()
+ assert.equal(d.epoch,0);assert.equal(d.state.profiles.length,0)
+ const a=await act('profile',{username:'fixture.one',name:'ପରୀକ୍ଷା परीक्षण 📷',password:secret('actor')})
+ const b=await act('profile',{username:'fixture.two',name:'Test 2',password:secret('actor')})
+ const filename=dir+'bars.mp4'
+ execFileSync('ffmpeg',['-y','-loglevel','error','-f','lavfi','-i','smptebars=size=360x640:rate=30','-t','4','-c:v','libx264',filename])
+ const data=readFileSync(filename),sha=createHash('sha256').update(data).digest('hex')
+ const asset=await act('upload',{size:data.length,sha,video:true})
+ await api('/admin/uploads/'+asset.id+'/0',data,{'X-Checksum':sha,'X-Epoch':'0'})
+ await act('complete',{id:asset.id})
+ for(let n=0;n<60;n++){if((await sync()).assets[0].status==='ready')break;await wait(500)}
+ const p=await act('publish',{kind:'Reel',author:a.id,assets:[asset.id],caption:'ପରୀକ୍ଷା परीक्षण 📷'})
+ for(const name of ['Home','Reels','Search'])await act('feed',{name,entries:[{post:p.id}],publish:true})
+ for(const [key,amount] of Object.entries({views:'40',likes:'5',comments:'1'}))await act('metric',{ref:p.id,key,mode:'lock',amount,format:'exact'})
+ for(let i=0;i<5;i++)await act('message',{author:a.id,to:b.id,text:'◇ '+(i+1),history:true,silent:true,at:Date.now()-(6-i)*86400000})
+}
+if(cmd==='pair'){
+ const pair=await act('pair',{label:'Rehearsal emulator'})
+ save('code',pair.code);save('pin',String(randomInt(100000,999999)))
+}
+if(cmd==='prepare'){
+ const d=await sync(),[a,b]=d.state.profiles
+ const device=d.devices.find(x=>x.actor===a.id&&!x.revoked).id
+ const ref=d.state.posts[0].id
+ const config={queue:true,route:'Dark',target:a.id,primary:device,devices:[device],cues:[
+  {op:'wall',ms:0},
+  ...Array.from({length:50},(_,i)=>({op:'comment',author:b.id,ref,text:'◇ '+(i+1),ms:200+i*200}))
+ ]}
+ const scene=await act('scene',{config,title:'Test · 50'})
+ await act('prepare',{id:scene.id})
+}
+if(cmd==='reset')await act('reset')
+if(['arm','start','pause','resume','cancel','stop'].includes(cmd))await act('control',{cmd})
+const d=await sync()
+console.log(JSON.stringify({epoch:d.epoch,phase:d.run?.phase,done:Object.keys(d.run?.done||{}).length,alerts:d.state.alerts.length,comments:d.state.comments.length,errors:d.errors,devices:d.devices.map(({screen,last,cached,uncertainty,presented,cursor,blocked})=>({screen,age:d.now-last,cached,uncertainty,presented,cursor,blocked}))}))

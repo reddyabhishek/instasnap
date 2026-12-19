@@ -109,9 +109,9 @@ class Link(val ctx:Context){
         File(dir,"snapshot").delete()
         for(k in listOf("access","refresh","id","name","run","recent"))vault.drop(k)
     }
-    fun fetch(asset:J,type:String):File{
+    fun fetch(asset:J,type:String,folder:File=dir):File{
         val uid=asset.uid
-        val file=local(uid,type)
+        val file=File(folder,"$uid-$type")
         val sha=asset.row("versions").row(type).s("sha")
         if(file.exists()&&file.digest()==sha)return file
         val temp=File(file.path+".part")
@@ -120,11 +120,13 @@ class Link(val ctx:Context){
             if(!it.isSuccessful)throw IOException("Media unavailable")
             it.body!!.byteStream().use{input->temp.outputStream().use{out->input.copyTo(out)}}
         }
-        check(temp.digest()==sha&&temp.renameTo(file))
+        if(temp.digest()!=sha||!temp.renameTo(file)){temp.delete();throw IOException("Checksum failed for "+uid+" / "+type)}
         return file
     }
     fun enqueue(body:J,files:List<File> = emptyList(),options:J=J(),keyOverride:String=uuid()){
         val key=keyOverride
+        body.put("project",vault.get("project"))
+        if(vault.get("run").isNotBlank())body.put("take",vault.get("run"))
         val task=obj("key" to key,"owner" to me,"project" to vault.get("project"),"body" to body,
             "files" to JSONArray(files.map{it.absolutePath}),"options" to options)
         val temp=File(dir,"$key.pending");temp.writeText(task.toString())
@@ -149,6 +151,10 @@ class Transfer(ctx:Context,params:WorkerParameters):CoroutineWorker(ctx,params){
         fun current()=task.s("owner")==link.me&&task.s("project")==link.vault.get("project")
         if(!current())return@withContext Result.retry()
         try{
+            val authority=link.api("/sync")
+            if(authority.optInt("epoch")!=body.optInt("epoch")||authority.row("run").uid!=body.s("take")||
+                authority.row("run").s("phase") in listOf("Cancelled","Stopped","Failed","Completed"))throw Failure(409,"Take ended")
+            if(authority.row("run").s("phase")=="Paused")return@withContext Result.retry()
             val ids=JSONArray()
             for((n,path) in task.strings("files").withIndex()){
                 val f=File(path)

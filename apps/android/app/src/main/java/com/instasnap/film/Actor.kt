@@ -29,6 +29,8 @@ import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.*
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.ui.*
 import kotlinx.coroutines.*
 import java.io.File
@@ -82,19 +84,33 @@ val Black=Color.Black
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable fun Movie(m:Model,file:File,tag:String,controls:Boolean=false,crop:Boolean=false,loop:Boolean=true){
     val ctx=LocalContext.current
-    val video=remember(file,tag){ExoPlayer.Builder(ctx).build().apply{
+    val epoch=m.epoch
+    var software by remember(file){mutableStateOf(android.os.Build.HARDWARE in listOf("ranchu","goldfish"))}
+    var failed by remember(file){mutableStateOf(false)}
+    val video=remember(file,tag,epoch,software){
+        val factory=DefaultRenderersFactory(ctx).setEnableDecoderFallback(true)
+        if(software)factory.setMediaCodecSelector{mime,secure,tunnel->
+            MediaCodecSelector.DEFAULT.getDecoderInfos(mime,secure,tunnel).sortedByDescending{it.softwareOnly}
+        }
+        ExoPlayer.Builder(ctx,factory).build().apply{
+        addListener(object:Player.Listener{
+            override fun onPlayerError(error:PlaybackException){
+                if(software)failed=true else software=true
+            }
+        })
         setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
         repeatMode=if(loop)Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         seekTo(m.positions[tag]?:0);prepare()
     }}
     DisposableEffect(video){
         m.player?.pause();m.player=video
-        onDispose{m.positions[tag]=video.currentPosition;if(m.player===video)m.player=null;video.release()}
+        onDispose{if(m.epoch==epoch)m.positions[tag]=video.currentPosition;if(m.player===video)m.player=null;video.release()}
     }
+    if(failed){Action("Retry playback",White){failed=false;video.prepare()};return}
     AndroidView(factory={PlayerView(it).apply{useController=controls;resizeMode=if(crop)AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT}},
         modifier=Modifier.fillMaxSize(),update={
             it.player=video
-            video.volume=if(m.muted)0f else 1f
+            video.volume=if(m.muted)0f else if(m.ducked).3f else 1f
             video.playWhenReady=m.playing&&m.foreground&&m.phase!="Paused"&&!m.blocked
         })
 }
@@ -136,12 +152,14 @@ fun label(p:J,key:String):String{
         Column{
             if(m.filming&&m.run.optBoolean("propHeader")&&!full){
                 Row(Modifier.fillMaxWidth().padding(horizontal=20.dp,vertical=5.dp),horizontalArrangement=Arrangement.SpaceBetween){
-                    Text(m.readDate(m.data.optLong("at"),"EEE d MMM  HH:mm"),color=ink,fontSize=12.sp)
+                    Text(m.readDate(m.storyTime(),"EEE d MMM  HH:mm"),color=ink,fontSize=12.sp)
                     Icon(icons.BatteryFull,null,tint=ink,modifier=Modifier.size(16.dp))
                 }
             }
             Box(Modifier.weight(1f)){
                 key(screen.key){
+                    @OptIn(ExperimentalMaterial3Api::class)
+                    @Composable fun Content(){
                     when(screen.name){
                         "Home"->Home(m)
                         "Reels"->Reels(m)
@@ -155,7 +173,14 @@ fun label(p:J,key:String):String{
                         "Review"->Review(m)
                         "Edit"->Edit(m)
                         else->Text("Unavailable")
-                    }
+                    }}
+                    if(screen.name in listOf("Reels","Profile","Search","Post")){
+                        @OptIn(ExperimentalMaterial3Api::class)
+                        PullToRefreshBox(false,onRefresh={
+                            m.versions="";m.refresh++;m.act("refresh","ref" to screen.name)
+                            m.screen=screen.copy(key=uuid())
+                        }){Content()}
+                    }else Content()
                 }
             }
             if(nav)Row(Modifier.fillMaxWidth().height(56.dp),horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.CenterVertically){
@@ -168,9 +193,9 @@ fun label(p:J,key:String):String{
                 }
             }
         }
-        m.banner?.let{n->if(screen.name !in listOf("Wall","Dark","Thread"))Surface(Modifier.fillMaxWidth().padding(8.dp).clickable{m.openAlert(n);m.banner=null},shadowElevation=3.dp,shape=MaterialTheme.shapes.medium){
+        Column{m.banners.forEach{n->if(screen.name !in listOf("Wall","Dark")&&!(screen.name=="Thread"&&screen.ref==n.s("author")&&n.s("type")=="message"))Surface(Modifier.fillMaxWidth().padding(8.dp).clickable{m.openAlert(n);m.banners.remove(n)},shadowElevation=3.dp,shape=MaterialTheme.shapes.medium){
             Text(m.name(n.s("author"))+"  "+n.s("text").ifBlank{n.s("type")},Modifier.padding(16.dp),maxLines=2)
-        }}
+        }}}
     }
 }
 @OptIn(ExperimentalMaterial3Api::class)
@@ -180,6 +205,9 @@ fun label(p:J,key:String):String{
     val key=m.screen.key
     val scroll=rememberLazyListState((m.positions[key]?:0L).toInt())
     val scope=rememberCoroutineScope()
+    val first=(scroll.firstVisibleItemIndex-1).coerceAtLeast(0)
+    SideEffect{m.itemIndex=first}
+    Prefetch(m,posts,first,m.feed("Home").optBoolean("loop"))
     DisposableEffect(key){onDispose{m.positions[key]=scroll.firstVisibleItemIndex.toLong()}}
     Column{
         Row(Modifier.fillMaxWidth().height(56.dp).padding(start=16.dp,end=6.dp),verticalAlignment=Alignment.CenterVertically){
@@ -226,6 +254,8 @@ fun label(p:J,key:String):String{
     val key=m.screen.key
     val pages=rememberPagerState(initialPage=(m.positions[key]?:0L).toInt()){if(loop)Int.MAX_VALUE else items.size+1}
     DisposableEffect(key){onDispose{m.positions[key]=pages.currentPage.toLong()}}
+    SideEffect{m.itemIndex=pages.currentPage}
+    Prefetch(m,items,pages.currentPage,loop)
     VerticalPager(pages,Modifier.fillMaxSize(),userScrollEnabled=m.phase!="Paused"){i->
         if(!loop&&i==items.size)End()else CardPost(m,items[i%items.size],pages.currentPage==i,true)
     }
@@ -238,7 +268,7 @@ fun label(p:J,key:String):String{
     val liked=m.edge("like",p.uid)
     val saved=m.edge("save",p.uid)
     LaunchedEffect(active,p.uid,m.foreground){
-        if(active&&m.foreground&&(!m.filming||m.run.optBoolean("views"))){
+        if(active&&m.foreground&&(m.run.uid.isBlank()||m.run.optBoolean("views"))){
             val duration=m.data.list("assets").find{it.uid==files.first()}?.row("versions")?.row("play")?.optDouble("duration",0.0)?:0.0
             delay(if(duration in 0.001..2.0)(duration*1000).toLong() else 2000L);m.toggle("view",p.uid,true)
         }
