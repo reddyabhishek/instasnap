@@ -7,11 +7,11 @@ The authoritative contract is in the original workspace under docs/PRD.md. Code 
 | APP01, roles, identity | MainActivity.kt, Transport.kt, server.ts, db.ts | AC01, AC03, AC31 |
 | APP02, FEED01 | Actor.kt, core.ts, main.tsx | AC02, AC11, AC35 |
 | APP03–04 | Social.kt, Panels.kt, Actor.kt, core.ts | AC09, AC10, AC14 |
-| APP05, media | Capture.kt, Transport.kt, media.ts, storage.ts, jobs.ts | AC07, AC08, AC19, AC27, AC28 |
+| APP05, media | Capture.kt, Transport.kt, MediaCache.kt, preparation.ts, media.ts, storage.ts, jobs.ts | AC07, AC08, AC19, AC27, AC28 |
 | APP06–08 | Social.kt, Projection.kt, MainActivity.kt, push.ts | AC06, AC12–14, AC29, AC33–34 |
 | ADM01–04 | apps/admin/main.tsx, actions.ts, server.ts | AC02, AC09–12, AC23 |
-| ADM05–06, counters, clock, cues | studio.tsx, takes.ts, clock.ts, Projection.kt | AC04–05, AC13–26 |
-| ADM07, import and recovery | actions.ts, client.ts, scripts/backup, scripts/restore | AC30, AC37 |
+| ADM05–06, counters, clock, cues | studio.tsx, takes.ts, clock.ts, Projection.kt, promotion.ts | AC04–05, AC13–26 |
+| ADM07, import and recovery | actions.ts, portable.ts, client.ts, scripts/backup, scripts/restore | AC30, AC37 |
 | API, privacy and deployment | packages/contracts, migrations/001.sql, infra, scripts, .github | AC01, AC22, AC31, AC36–40 |
 | Layout and Unicode | Actor.kt, Social.kt, style.css, visual-spec.md | AC09, AC32, AC39 |
 
@@ -44,11 +44,11 @@ Android sources are in apps/android/app/src/main/java/com/instasnap/film. Data f
 |AC23|takes.ready · MainActivity|Core AC23|
 |AC24|cert · compose · Transport|Physical LAN|
 |AC25|Projection · Transfer|Physical LAN|
-|AC26|clock · db · takes.tick|Core AC26|
+|AC26|clock · db · takes.tick|Real scheduler restart in integration.test.ts|
 |AC27|storage · media · Transfer|Storage AC27|
 |AC28|Capture · MainActivity|Physical device|
 |AC29|Social.Story · core.visible|Core AC29|
-|AC30|actions.import · export|Integration|
+|AC30|actions.import · portable|embedded.test.ts isolated round trip|
 |AC31|server.auth · media|Core AC31 + integration|
 |AC32|Actor · Social · Panels|Emulator|
 |AC33|Push · server.delivery|Physical device + Firebase|

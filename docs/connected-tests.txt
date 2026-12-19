@@ -1,0 +1,40 @@
+✔ OpenAPI covers command methods, chunk parameters and isolated admin endpoints (3.352292ms)
+✔ Empty templates contain no accounts or media, unbound configurations fail validation (2.26425ms)
+✔ App identity, API level and permission boundaries (0.972833ms)
+✔ Empty boot, Unicode and case-insensitive uniqueness (11.364584ms)
+✔ AC02 feed duplicates have distinct identities, draft does not unpin (0.765084ms)
+✔ AC04/21 ten resets preserve exact baseline, recordings and earlier deltas (2.622042ms)
+✔ AC05 decimal precision, truncation, overrides, negative floor (0.621917ms)
+✔ AC06/12/31 history sorts, stays unanswered and is private (0.636542ms)
+✔ AC10/14 like retries, unlike, reply, mention dedup, share once (0.237042ms)
+✔ AC13/15/26 finite queue, serialize and replay after restart (16.859834ms)
+✔ AC16 logical clock pauses interpolation and cancel retains effects (0.992875ms)
+✔ AC18/19 explicit refresh steps and first publication binding (0.643458ms)
+✔ AC22/23 replay guards, preflight and cue validation (0.25ms)
+✔ AC29 unique view, expiry and frozen clock (0.240208ms)
+✔ AC09 carousel capacity, tags and unknown mentions (0.120625ms)
+✔ AC10 bookmarks are private, follows and reposts do not edit playlists (0.209541ms)
+✔ AC16 manual cue fires once and cancel does not erase earlier notifications (0.460542ms)
+✔ AC30 import validation rejects invalid rows, credentials and case collisions (1.949084ms)
+✔ AC13/16/26 queue completion, identical cue IDs, dependent keyframes after scheduler delay (0.248458ms)
+✔ AC18 prerequisites, optional observer, fresh bundle required after reset (0.203208ms)
+✔ AC21 promoted results are selective, silent, and leave both snapshots unchanged (0.911083ms)
+✔ AC23 manifest includes pinned feed, prepared upload and private attachments only for assigned actor (12.169584ms)
+✔ Fastify with embedded PostgreSQL, cookie and bearer flows, real media and take reset (2611.049166ms)
+✔ PostgreSQL, API, FFmpeg and access boundaries (8396.384708ms)
+✔ FFmpeg worker verifies neutral sources, trim, audio, poster and fallback (886.821916ms)
+✔ salted credentials and exact sign-in comparison (126.36925ms)
+✔ AC27 interrupted multi-chunk source, corruption, checksum and reassembly (177.042792ms)
+ℹ tests 27
+ℹ suites 0
+ℹ pass 27
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 8542.854
+  1 passed (4.5s)
+BUILD SUCCESSFUL in 22s
+BUILD SUCCESSFUL in 5s
+Finished 1 tests on InstaSnap37(AVD) - 17
+BUILD SUCCESSFUL in 9s

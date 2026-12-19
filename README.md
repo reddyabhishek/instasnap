@@ -1,6 +1,6 @@
 # InstaSnap
 
-Private film-prop social app with native Android, React administration, Fastify, PostgreSQL, persistent original media and a cue worker. This source build is unverified on Android and on the integrated runtime. Read [acceptance results](docs/acceptance-results.md) and [limitations](docs/known-limitations.md) before use. No production accounts or footage are supplied.
+Private film-prop social app with native Android, React administration, Fastify, PostgreSQL, persistent original media and a cue worker. The local stack and signed Android builds have been exercised on an Android 17 emulator. Physical camera, LAN and timing qualification remain open. Read [acceptance results](docs/acceptance-results.md) and [limitations](docs/known-limitations.md) before use. No production accounts or footage are supplied.
 
 ## First run on the Mac
 
@@ -10,18 +10,18 @@ Use Terminal in the project folder. The setup script installs local Homebrew dep
 cd ~/Documents/InstaSnap
 bash scripts/mac-setup
 export PATH="/opt/homebrew/opt/node@24/bin:$PATH"
-bash scripts/verify
-bash scripts/start dev
+bash scripts/verify localhost
+bash scripts/start set localhost
 bash scripts/owner compose
 ```
 
 The verification command uses a new loopback-only test cluster on port 18472 and services on 18189–18190. It never seeds the Compose database. For the standalone domain and file tests run npm test with Node 24.12 or newer. See [toolchain](docs/toolchain.md) for pins.
 
-Open [the local control centre](http://localhost:8080). Create a fictional profile in Profiles, give it a unique username, display name and password, then upload crew assets in Content. After processing, select a ready file, author and format and save the post. Add it to the required Feeds list and publish. Pair phones from Devices on the TLS set server. The development HTTP address is for a local browser only.
+Open [the local control centre](https://localhost:8443). Create a fictional profile in Profiles, give it a unique username, display name and password, then upload crew assets in Content. After processing, select a ready file, author and format and save the post. Add it to the required Feeds list and publish. Pair phones from Devices on the TLS set server. For this configuration, run adb reverse tcp:8443 tcp:8443 on the selected USB device or emulator and enter https://localhost:8443 as its server. See [local TLS setup](docs/set-setup.md) for browser trust. No system trust setting is changed automatically.
 
 ## Set and release
 
-Reserve the laptop's LAN address. Replace SET_HOST with the reserved address only. The first command generates local certificates and starts the same persistent services. Use the second command on the first installation only. Keep the same .private directory for updates.
+For LAN operation, reserve the laptop's address. Archive the localhost TLS directory privately first if switching hosts. Replace SET_HOST with the reserved address only. The first command generates local certificates and starts the same persistent services. Use the second command on the first installation only. Keep the same .private directory for updates.
 
 ```sh
 bash scripts/start set SET_HOST
@@ -30,7 +30,7 @@ bash scripts/android release
 bash scripts/device install
 ```
 
-Successful release builds produce apps/android/app/build/outputs/apk/set/release/app-set-release.apk and apps/android/app/build/outputs/apk/cloud/release/app-cloud-release.apk. Check artifacts/version.json and apksigner output before distributing. These paths are expected outputs. No APK is included in source. Keep the PKCS12 and password files in .private/signing private and back them up separately in protected storage. Never publish them with an APK.
+Successful release builds produce apps/android/app/build/outputs/apk/set/release/app-set-release.apk and apps/android/app/build/outputs/apk/cloud/release/app-cloud-release.apk. Check artifacts/version.json and apksigner output before distributing. Local APKs are excluded from source. Keep the PKCS12 and password files in .private/signing private and back them up separately in protected storage. Never publish them with an APK.
 
 ## Repository and deployment
 
