@@ -1,0 +1,15 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+brew install node@24 ffmpeg postgresql@17
+export PATH="$(brew --prefix node@24)/bin:$PATH"
+npm install
+npx playwright install chromium
+if ! command -v docker >/dev/null; then brew install --cask docker; fi
+open -a Docker
+if ! command -v sdkmanager >/dev/null; then brew install --cask android-commandlinetools; fi
+export JAVA_HOME="$(brew --prefix openjdk@21)/libexec/openjdk.jdk/Contents/Home"
+export ANDROID_HOME="$HOME/Library/Android/sdk"
+mkdir -p "$ANDROID_HOME"
+sdkmanager --sdk_root="$ANDROID_HOME" --licenses
+sdkmanager --sdk_root="$ANDROID_HOME" 'platform-tools' 'platforms;android-37' 'build-tools;36.0.0' emulator 'system-images;android-37;google_apis;arm64-v8a'

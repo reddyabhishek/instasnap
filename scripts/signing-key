@@ -1,0 +1,11 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+dir="${SIGNING_DIR:-$PWD/.private/signing}"
+mkdir -p "$dir"
+if [[ ! -e "$dir/film.p12" && ! -e "$dir/password" ]]; then
+  openssl rand -hex 32 > "$dir/password"
+  keytool -genkeypair -alias instasnap -keyalg RSA -keysize 4096 -validity 10000 -dname 'CN=InstaSnap Film' -storetype PKCS12 -keystore "$dir/film.p12" -storepass:file "$dir/password"
+fi
+keytool -list -alias instasnap -keystore "$dir/film.p12" -storepass:file "$dir/password"

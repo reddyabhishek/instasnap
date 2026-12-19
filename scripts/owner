@@ -1,0 +1,13 @@
+#!/bin/bash
+set -euo pipefail
+read -rp 'Owner login: ' login
+read -rsp 'New password (12+ characters): ' secret
+echo
+read -rsp 'Repeat password: ' repeat
+echo
+[[ "$secret" = "$repeat" ]] || exit 1
+if [[ "${1:-}" = compose ]]; then
+  printf '%s' "$secret" | docker compose --env-file .private/env exec -T api node services/api/migrate.ts owner "$login"
+else
+  printf '%s' "$secret" | node services/api/migrate.ts owner "$login"
+fi

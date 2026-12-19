@@ -1,0 +1,200 @@
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import ws from '@fastify/websocket'
+import rate from '@fastify/rate-limit'
+import files from '@fastify/static'
+import {resolve} from 'node:path'
+import {access,mkdir} from 'node:fs/promises'
+import {db,devices,emit,matches,persist,sha,token,transaction} from './db.ts'
+import {apply} from './actions.ts'
+import {root,block,stream,accessible} from './media.ts'
+import {check,Problem,visible,formatted} from '../../packages/contracts/core.ts'
+import {ready,story,replay} from '../../packages/contracts/takes.ts'
+import type {Row} from '../../packages/contracts/core.ts'
+const app=Fastify({bodyLimit:block,logger:false})
+const prefix='/api/v1',origin=process.env.ORIGIN||'http://localhost:8080'
+const secure=origin.startsWith('https://')
+await mkdir(root,{recursive:true})
+await app.register(cookie)
+await app.register(rate,{max:1800,timeWindow:60000})
+await app.register(ws)
+app.addContentTypeParser('application/octet-stream',{parseAs:'buffer'},(_,body,done)=>done(null,body))
+app.addHook('onRequest',async(req,reply)=>{
+  reply.header('X-Robots-Tag','noindex, nofollow').header('X-Content-Type-Options','nosniff').header('Cache-Control','no-store')
+  if(req.headers.origin)check(req.headers.origin===origin,'Origin rejected',403)
+  if(req.method==='POST'||req.method==='PUT')check(req.headers['x-instasnap']==='1','Missing request header',403)
+})
+app.setErrorHandler((err:any,req,reply)=>{
+  const status=err.status||err.statusCode||(err.code==='23505'?409:err.code==='22P02'?422:500)
+  if(status>=500)console.error(req.id,err.code||err.name)
+  reply.code(status).send({code:'IS'+status,message:err instanceof Problem?err.message:status===409?'Already exists':'Request failed',retryable:status>=500,request_id:req.id,fields:{}})
+})
+app.get(prefix+'/health',async()=>({ok:true}))
+app.get(prefix+'/ready',async()=>{
+  await access(root)
+  const r=await db.query("SELECT count(*) FROM heartbeat WHERE seen>now()-interval '10 seconds'")
+  check(+r.rows[0].count>=2,'Worker unavailable',503);return {ok:true}
+})
+const limited={config:{rateLimit:{max:20,timeWindow:60000}}}
+app.post(prefix+'/pair',limited,async(req:any)=>{
+  const key=token()
+  const [d]=(await db.query('UPDATE device SET credential=$1,pairing=NULL WHERE pairing=$2 AND expires>now() AND NOT revoked RETURNING id,project',[sha(key),sha(String(req.body.code))])).rows
+  check(d,'Invalid or expired code',403)
+  return {...d,key,origin}
+})
+function issue(reply:any,user:Row,access:string,refresh:string){
+  if(user.role==='actor')return {id:user.id,device:user.device,access,refresh,project:user.project}
+  const opts={secure,httpOnly:true,sameSite:'strict' as const,path:prefix,maxAge:1209600}
+  reply.setCookie('access',access,opts).setCookie('refresh',refresh,opts)
+  return {id:user.id,role:user.role}
+}
+app.post(prefix+'/login',limited,async(req:any,reply)=>transaction(async q=>{
+  const b=req.body,actor=!!b.key
+  const [u]=await q('SELECT * FROM account WHERE login=$1 AND family=$2 AND NOT disabled',[String(b.login).toLowerCase(),actor?'actor':'admin'])
+  check(u&&await matches(b.password,u.secret),'Check your sign-in details',401)
+  if(actor){
+    const [d]=await q('SELECT * FROM device WHERE credential=$1 AND NOT revoked FOR UPDATE',[sha(b.key)])
+    check(d&&d.project===u.project,'Pair this phone again',403)
+    const [p]=await q('SELECT run FROM project')
+    check(!p.run||p.run.target===u.id&&p.run.devices.includes(d.id),'Switching is locked',409)
+    u.device=d.id
+    await q('DELETE FROM session WHERE device=$1',[d.id])
+    await q('UPDATE device SET actor=$1,info=$2 WHERE id=$3',[u.id,{},d.id])
+  }
+  const access=token(),refresh=token()
+  await q('INSERT INTO session(hash,refresh,account,device) VALUES($1,$2,$3,$4)',[sha(access),sha(refresh),u.id,u.device])
+  return issue(reply,u,access,refresh)
+}))
+app.post(prefix+'/refresh',async(req:any,reply)=>{
+  const access=token(),refresh=token()
+  const [u]=(await db.query(`UPDATE session s SET hash=$1,refresh=$2,expires=now()+interval '30 minutes' FROM account a
+    WHERE a.id=s.account AND s.refresh=$3 AND until_at>now() AND NOT a.disabled RETURNING a.id,a.role,a.project,s.device`,[sha(access),sha(refresh),sha(req.body?.refresh||req.cookies.refresh||'')])).rows
+  check(u,'Sign in again',401);return issue(reply,u,access,refresh)
+})
+async function auth(req:any,admin?:boolean){
+  const hash=sha(req.headers.authorization?.replace(/^Bearer /,'')||req.cookies.access||'')
+  const [u]=(await db.query(`SELECT a.id,a.role,a.project,s.device,s.hash,s.until_at FROM session s JOIN account a ON a.id=s.account LEFT JOIN device d ON d.id=s.device
+    WHERE s.hash=$1 AND s.expires>now() AND s.until_at>now() AND NOT a.disabled AND (s.device IS NULL OR (NOT d.revoked AND d.actor=a.id))`,[hash])).rows
+  check(u,'Sign in again',401)
+  if(admin!=null)check((u.role!=='actor')===admin,'Access denied',403)
+  u.sessionId=sha(u.id+String(u.until_at.getTime()))
+  return u
+}
+app.post(prefix+'/logout',async(req,reply)=>{
+  const u=await auth(req)
+  await db.query('DELETE FROM session WHERE hash=$1',[u.hash])
+  reply.clearCookie('access',{path:prefix}).clearCookie('refresh',{path:prefix})
+  return {ok:true}
+})
+app.post(prefix+'/heartbeat',async(req:any)=>{
+  const u=await auth(req,false)
+  const {push,...info}=req.body
+  if(push)await db.query('UPDATE session SET push=$1 WHERE hash=$2',[push,u.hash])
+  await db.query('UPDATE device SET info=$1,last_seen=now() WHERE id=$2',[info,u.device])
+  return {now:Date.now()}
+})
+app.get(prefix+'/media/:id/:name',async(req:any,reply)=>{
+  const u=await auth(req),{id,name}=req.params
+  const [a]=(await db.query("SELECT * FROM asset WHERE id=$1 AND project=$2 AND status='ready'",[id,u.project])).rows
+  check(a,'Not found',404)
+  if(u.role==='actor'&&a.owner!==u.id){
+    const [p]=(await db.query('SELECT run,state FROM project')).rows
+    check(name!=='source'&&(accessible(p.state,u.id,story(p.run,Date.now())).has(id)||p.run?.prepared===id&&p.run.target===u.id&&p.run.devices.includes(u.device)),'Access denied',403)
+  }
+  return stream(req,reply,a,name)
+})
+app.get(prefix+'/uploads/:id',async(req:any)=>{
+  const u=await auth(req)
+  const [a]=(await db.query('SELECT id,status,error,ARRAY(SELECT part FROM chunk WHERE asset=id) parts FROM asset WHERE id=$1 AND owner=$2',[req.params.id,u.id])).rows
+  check(a,'Not found',404);return a
+})
+for(const admin of [true,false]){
+  const base=prefix+(admin?'/admin':'')
+  app.get(base+'/sync',async(req:any)=>{
+    const u=await auth(req,admin)
+    return transaction(async q=>{
+      await q('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
+      const [p]=await q('SELECT id,state,revision,run,epoch FROM project WHERE id=$1',[u.project])
+      const now=Date.now(),at=story(p.run,now)
+      const assigned=p.run?.target===u.id&&p.run.devices.includes(u.device)
+      const run=admin||assigned?p.run:null
+      const versions:Row={}
+      if(!admin&&!p.run)for(const name of ['Home','Reels','Stories','Search'])if(req.query[name])versions[name]=req.query[name]
+      const state=admin?p.state:visible(p.state,u.id,at,versions)
+      for(const row of [...state.profiles,...state.posts,...state.comments])for(const m of Object.values<Row>(row.metrics||{}))m.display=formatted(m)
+      const [cursor]=await q('SELECT coalesce(max(seq),0) AS seq FROM outbox')
+      const result:Row={state,run,role:u.role,id:u.id,project:p.id,epoch:p.epoch,revision:p.revision,at,now,cursor:cursor.seq}
+      if(admin){
+        result.devices=await devices(q)
+        result.errors=run?ready(run,result.devices,now):[]
+        result.scenes=await q('SELECT id,title,config,created FROM scene ORDER BY created DESC')
+        result.takes=await q('SELECT id,scene,epoch,created FROM take ORDER BY epoch DESC')
+        result.audit=await q('SELECT seq,actor,type,created,epoch FROM outbox ORDER BY seq DESC LIMIT 100')
+        result.assets=await q('SELECT * FROM asset ORDER BY created DESC')
+        result.admins=await q("SELECT id,login,role FROM account WHERE role!='actor'")
+        result.push=!!process.env.GOOGLE_APPLICATION_CREDENTIALS
+      }else{
+        const ids=accessible(p.state,u.id,at)
+        if(run?.prepared)ids.add(run.prepared)
+        result.assets=await q("SELECT id,video,versions FROM asset WHERE status='ready' AND id=ANY($1::uuid[])",[[...ids]])
+      }
+      return result
+    })
+  })
+  async function write(req:any){
+    const u=await auth(req,admin),key=req.headers['idempotency-key']
+    check(u.role!=='viewer','Read only',403)
+    check(typeof key==='string'&&key.length>=8&&key.length<=160,'Supply Idempotency-Key')
+    const bytes=Buffer.isBuffer(req.body)?req.body:undefined
+    const b=bytes?{op:'chunk',...req.params,sha:req.headers['x-checksum'],epoch:Number(req.headers['x-epoch'])}:req.body
+    check(typeof b?.op==='string'&&/^[a-zA-Z]{2,20}$/.test(b.op),'Invalid operation')
+    const hash=sha(JSON.stringify(b)+(bytes?sha(bytes):''))
+    return transaction(async q=>{
+      const [p]=await q('SELECT * FROM project WHERE id=$1 FOR UPDATE',[u.project])
+      const [prev]=await q('SELECT hash,result FROM mutation WHERE account=$1 AND key=$2',[u.id,key])
+      if(prev)return replay(prev,hash)
+      check(b.epoch===p.epoch,'Take changed. Refresh first.',409)
+      if(admin&&!['upload','chunk','complete','control','reset'].includes(b.op))check(String(b.expected_revision)===p.revision,'Updated elsewhere. Refresh revision '+p.revision,409)
+      if(b.op==='control')check(p.run&&p.run.id===b.take,'Wrong take',409)
+      if(b.op==='import'&&b.dry)await q('SAVEPOINT preview')
+      const count=p.state.alerts.length
+      const result=await apply(q,p,u,b,bytes)
+      if(b.op==='import'&&b.dry){await q('ROLLBACK TO preview');return result}
+      if(['upload','complete','chunk','retry','pair'].includes(b.op))await emit(q,p,b.op,u.id)
+      else await persist(q,p,b.op,u.id)
+      if(!p.run&&process.env.GOOGLE_APPLICATION_CREDENTIALS&&b.op!=='control')for(const n of p.state.alerts.slice(count))
+        await q("INSERT INTO delivery(id,account,session,status) SELECT $1,$2,hash,'queued' FROM session WHERE account=$2 AND push IS NOT NULL ON CONFLICT DO NOTHING",[n.id,n.to])
+      if(b.op!=='pair')await q('INSERT INTO mutation(account,key,hash,result) VALUES($1,$2,$3,$4)',[u.id,key,hash,result])
+      return result
+    })
+  }
+  app.post(base+'/actions',write)
+  app.put(base+'/uploads/:id/:part',write)
+}
+app.get(prefix+'/admin/export',async(req:any)=>{
+  const u=await auth(req,true);check(u.role==='owner','Owner required',403)
+  return transaction(async q=>{
+    const [project]=await q('SELECT id,state,epoch FROM project')
+    const assets=await q('SELECT id,video,versions,sha,size,created,take,device FROM asset')
+    const takes=await q('SELECT * FROM take WHERE ($1::uuid IS NULL OR id=$1)',[req.query.take||null])
+    return {schema:1,project,assets,takes,scenes:await q('SELECT * FROM scene')}
+  })
+})
+app.get(prefix+'/events',{websocket:true},(socket,req:any)=>{
+  let cursor=String(req.query.after||0),busy=false
+  const timer=setInterval(async()=>{
+    if(busy)return
+    busy=true
+    try{
+      const u=await auth(req)
+      const rows=(await db.query('SELECT * FROM outbox WHERE project=$1 AND seq>$2 ORDER BY seq LIMIT 100',[u.project,cursor])).rows
+      for(const e of rows){
+        socket.send(JSON.stringify({event_id:e.id,project_id:e.project,take_id:e.take,epoch:e.epoch,stream_sequence:e.seq,type:u.role==='actor'?'sync':e.type,entity_id:e.project,entity_revision:e.revision,occurred_at:e.created,story_at:null,payload:{}}))
+        cursor=e.seq
+      }
+    }catch{socket.close()}finally{busy=false}
+  },180)
+  socket.on('close',()=>clearInterval(timer))
+})
+await app.register(files,{root:resolve('apps/admin/dist')})
+await app.listen({host:process.env.HOST||'127.0.0.1',port:Number(process.env.PORT||8080)})
