@@ -1,7 +1,7 @@
 import {unlink} from 'node:fs/promises'
 import {setTimeout as wait} from 'node:timers/promises'
 import {beat,transaction,emit} from '../api/db.ts'
-import {version,pathFor,block} from '../api/media.ts'
+import {version,pathFor,block,removeRetired} from '../api/media.ts'
 import {Problem} from '../../packages/contracts/core.ts'
 import type {Row} from '../../packages/contracts/core.ts'
 import {convert} from './convert.ts'
@@ -10,7 +10,15 @@ for(;;){
   try{
     const [a]=await transaction(q=>q(`UPDATE asset SET status='processing',tries=tries+1,lease=now()+interval '50 minutes'
       WHERE id=(SELECT id FROM asset WHERE status='queued' OR (status='processing' AND lease<now()) ORDER BY created FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *`))
-    if(!a){await wait(500);continue}
+    if(!a){
+      await transaction(async q=>{
+        const [retired]=await q('SELECT * FROM retired_asset WHERE removed IS NULL ORDER BY created FOR UPDATE SKIP LOCKED LIMIT 1')
+        if(!retired)return
+        await removeRetired(retired)
+        await q('UPDATE retired_asset SET removed=now() WHERE id=$1',[retired.id])
+      })
+      await wait(500);continue
+    }
     let versions:Row={},failure:string|null=null
     try{versions=await convert(a,version)}catch(e){failure=e instanceof Problem?e.message:'Cannot decode. Convert file or check storage and retry.'}
     await transaction(async q=>{

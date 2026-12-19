@@ -29,7 +29,7 @@ app.addHook('onRequest',async(req,reply)=>{
 app.setErrorHandler((err:any,req,reply)=>{
   const status=err.status||err.statusCode||(err.code==='23505'?409:err.code==='22P02'?422:500)
   if(status>=500)console.error(req.id,err.code||err.name)
-  reply.code(status).send({code:'IS'+status,message:err instanceof Problem?err.message:status===409?'Already exists':'Request failed',retryable:status>=500,request_id:req.id,fields:{}})
+  reply.code(status).send({code:'IS'+status,message:err instanceof Problem?err.message:status===409?'Already exists':'Request failed',retryable:status>=500,request_id:req.id,fields:err.fields||{}})
 })
 app.get(prefix+'/health',async()=>({ok:true}))
 app.get(prefix+'/ready',async()=>{
@@ -148,6 +148,7 @@ for(const admin of [true,false]){
         result.takes=await q('SELECT id,scene,epoch,created FROM take ORDER BY epoch DESC')
         result.audit=await q('SELECT seq,actor,type,created,epoch FROM outbox ORDER BY seq DESC LIMIT 100')
         result.assets=await q('SELECT * FROM asset ORDER BY created DESC')
+        if(u.role==='owner')result.backups=await q('SELECT backup,count(*) AS files FROM backup_asset GROUP BY backup ORDER BY backup DESC')
         result.admins=await q("SELECT id,login,role FROM account WHERE role!='actor'")
         result.push=!!process.env.GOOGLE_APPLICATION_CREDENTIALS
         result.delivery=await q('SELECT id,status,created FROM delivery ORDER BY created DESC LIMIT 30')
@@ -172,7 +173,11 @@ for(const admin of [true,false]){
       const [prev]=await q('SELECT hash,result FROM mutation WHERE account=$1 AND key=$2',[u.id,key])
       if(prev)return replay(prev,hash)
       check(b.epoch===p.epoch,'Take changed. Refresh first.',409)
-      if(admin&&!['upload','chunk','complete','control','reset','preview'].includes(b.op))check(String(b.expected_revision)===String(p.revision),'Updated elsewhere. Refresh revision '+p.revision,409)
+      if(admin&&!['upload','chunk','complete','control','reset','preview'].includes(b.op)&&String(b.expected_revision)!==String(p.revision)){
+        const row=[...p.state.profiles,...p.state.posts,...p.state.comments,...p.state.messages].find(x=>x.id===(b.id||b.ref))
+        const changes=row?Object.fromEntries(Object.keys(b).filter(k=>Object.hasOwn(row,k)&&JSON.stringify(row[k])!==JSON.stringify(b[k])).map(k=>[k,{current:row[k],proposed:b[k]}])):{}
+        throw Object.assign(new Problem('Updated elsewhere. Refresh revision '+p.revision,409),{fields:changes})
+      }
       if(b.project)check(b.project===p.id,'Wrong project',409)
       if(b.take)check(b.take===p.run?.id,'Wrong take',409)
       if(b.op==='reset')check(p.run,'No active take',409)
@@ -198,6 +203,16 @@ for(const admin of [true,false]){
   app.post(base+'/actions',write)
   app.put(base+'/uploads/:id/:part',write)
 }
+app.get(prefix+'/admin/records/:table',async(req:any)=>{
+  const u=await auth(req,true),{table}=req.params
+  check(['profiles','posts','comments','messages','alerts','edges','feeds'].includes(table),'Unknown collection')
+  const limit=Math.min(100,Math.max(1,Number.parseInt(req.query.limit)||30))
+  const [p]=(await db.query('SELECT revision,state->$1::text AS rows FROM project WHERE id=$2',[table,u.project])).rows
+  const [version,offset]=(req.query.after||p.revision+'.0').split('.')
+  check(version===String(p.revision)&&/^\d+$/.test(offset),'Collection changed. Refresh first.',409)
+  const items=p.rows.slice(+offset,+offset+limit),end=+offset+items.length
+  return {items,next:end<p.rows.length?version+'.'+end:null,revision:version}
+})
 app.get(prefix+'/admin/history',async(req:any)=>{
   const u=await auth(req,true)
   const limit=Math.min(100,Math.max(1,parseInt(req.query.limit)||30))

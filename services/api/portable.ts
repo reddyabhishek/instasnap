@@ -131,7 +131,8 @@ export async function importBundle(user:Row,input:NodeJS.ReadableStream,dry:bool
       for(const t of takes)
         await q('INSERT INTO take VALUES($1,$2,$3,$4,$5,$6,$7)',[t.id,p.id,t.scene,t.epoch,t.run,t.state,t.created])
       for(const a of assets){
-        await q("INSERT INTO asset(id,project,owner,take,epoch,size,sha,video,options,status,versions,created) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'ready',$10,$11)",[a.id,p.id,actors.has(a.owner)?a.owner:user.id,a.take,a.epoch,a.size,a.sha,a.video,{...a.options,originalDevice:a.device},a.versions,a.created])
+        check(!(await q('SELECT id FROM retired_asset WHERE id=$1',[a.id])).length,'A retired media ID cannot be reused')
+        await q("INSERT INTO asset(id,project,owner,take,epoch,size,sha,video,options,status,versions,created) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'ready',$10,$11)",[a.id,p.id,actors.has(a.owner)?a.owner:user.id,a.take,a.epoch,a.size,a.sha,a.video,{...a.options,originalDevice:a.device||a.options?.originalDevice},a.versions,a.created])
         await mkdir(pathFor(a.id,''),{recursive:true})
         for(const [name,v] of Object.entries<Row>(a.versions)){
           const target=pathFor(a.id,name)

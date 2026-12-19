@@ -43,16 +43,38 @@ if(cmd==='pair'){
  const pair=await act('pair',{label:'Rehearsal emulator'})
  save('code',pair.code);save('pin',String(randomInt(100000,999999)))
 }
-if(cmd==='prepare'){
+if(cmd==='prepare'||cmd==='stress'){
  const d=await sync(),[a,b]=d.state.profiles
  const device=d.devices.find(x=>x.actor===a.id&&!x.revoked).id
  const ref=d.state.posts[0].id
  const config={queue:true,route:'Dark',target:a.id,primary:device,devices:[device],cues:[
   {op:'wall',ms:0},
-  ...Array.from({length:50},(_,i)=>({op:'comment',author:b.id,ref,text:'◇ '+(i+1),ms:200+i*200}))
+  ...Array.from({length:cmd==='stress'?999:50},(_,i)=>({op:'comment',author:b.id,ref,text:'◇ '+(i+1),ms:200+i*(cmd==='stress'?100:200)}))
  ]}
- const scene=await act('scene',{config,title:'Test · 50'})
+ const scene=await act('scene',{config,title:'Test · '+config.cues.length})
  await act('prepare',{id:scene.id})
+}
+if(cmd==='repeat'){
+ const base=await sync()
+ const target=base.state.profiles[0].id,device=base.devices.find(x=>x.actor===target&&!x.revoked).id
+ const scene=await act('scene',{title:'Reset rehearsal',config:{devices:[device],primary:device,target,route:'Home',cues:[]}})
+ await act('prepare',{id:scene.id})
+ for(let i=0;i<=10;i++){
+   const start=Date.now()
+   if(i)await act('reset')
+   let d=await sync()
+   while(d.errors.length&&Date.now()-start<10000){await wait(250);d=await sync()}
+   assert.deepEqual(d.errors,[])
+   const {views,likes,comments}=d.state.posts[0].metrics
+   assert.deepEqual([views.display,likes.display,comments.display],['40','5','1'])
+   assert.equal(d.state.messages.length,base.state.messages.length)
+   assert.equal(d.devices.find(v=>v.id===device).screen,'Home')
+   console.log('Ready',i,Date.now()-start,'ms',d.epoch)
+   await act('control',{cmd:'arm'})
+   await act('control',{cmd:'start'})
+   await wait(2700)
+ }
+ await act('control',{cmd:'stop'})
 }
 if(cmd==='reset')await act('reset')
 if(['arm','start','pause','resume','cancel','stop'].includes(cmd))await act('control',{cmd})

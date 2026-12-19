@@ -28,3 +28,9 @@ CREATE TABLE IF NOT EXISTS mutation(account uuid REFERENCES account, key text, h
 CREATE TABLE IF NOT EXISTS outbox(seq bigserial PRIMARY KEY, id uuid DEFAULT gen_random_uuid(),project uuid REFERENCES project, take uuid,epoch int,revision bigint,actor uuid, type text, created timestamptz DEFAULT now());
 CREATE TABLE IF NOT EXISTS heartbeat(name text PRIMARY KEY,seen timestamptz);
 CREATE TABLE IF NOT EXISTS delivery(id uuid, account uuid REFERENCES account, session text, status text, created timestamptz DEFAULT now(),PRIMARY KEY(id,session));
+CREATE TABLE IF NOT EXISTS backup_asset(
+ backup text NOT NULL, asset uuid NOT NULL REFERENCES asset, created timestamptz DEFAULT now(),
+ PRIMARY KEY(backup,asset));
+CREATE TABLE IF NOT EXISTS retired_asset(
+ id uuid PRIMARY KEY, project uuid NOT NULL REFERENCES project, operator uuid NOT NULL REFERENCES account,
+ versions jsonb NOT NULL, created timestamptz DEFAULT now(), removed timestamptz);

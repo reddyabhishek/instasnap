@@ -62,3 +62,14 @@ export async function versionStream(uid:string,name:string){
   if(!s3)return createReadStream(pathFor(uid,name))
   return (await s3.send(new GetObjectCommand({Bucket:bucket,Key:uid+'/'+name}))).Body as import('node:stream').Readable
 }
+
+// Only a committed retirement is eligible for physical cleanup. Retries are safe.
+export async function removeRetired(row:Row){
+  check(/^[0-9a-f-]{36}$/.test(row.id),'Invalid asset')
+  if(s3){
+    const {DeleteObjectCommand}=await import('@aws-sdk/client-s3')
+    for(const key of Object.keys(row.versions))await s3.send(new DeleteObjectCommand({Bucket:bucket,Key:row.id+'/'+key}))
+  }
+  const {rm}=await import('node:fs/promises')
+  await rm(pathFor(row.id,''),{recursive:true,force:true})
+}

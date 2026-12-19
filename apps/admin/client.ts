@@ -11,7 +11,7 @@ export async function api(path:string,b?:any,headers:Row={},repeat=true):Promise
     throw Error('Sign in again')
   }
   const data=await r.json()
-  if(!r.ok)throw Error(data.message)
+  if(!r.ok)throw Error(data.message+(data.fields&&Object.keys(data.fields).length?'\n'+JSON.stringify(data.fields,null,2):''))
   return data
 }
 export function media(uid:string,type='poster'){return base+'/media/'+uid+'/'+type}

@@ -70,6 +70,10 @@ test('Fastify with embedded PostgreSQL, cookie and bearer flows, real media and 
  assert.deepEqual(await request('/actions',post,200,actor,key),item)
  await request('/actions',{...post,caption:'■'},409,actor,key)
  assert.equal((await request('/admin/sync')).state.posts.length,1)
+ const page=await request('/admin/records/profiles?limit=1')
+ assert.equal(page.items.length,1)
+ assert.equal((await request('/admin/records/profiles?after='+page.next)).items.length,1)
+ await admin({op:'deleteAsset',id:asset.id,confirm:asset.id},422)
  const feed={op:'feed',name:'Home',entries:[{post:item.id}]}
  await admin(feed)
  assert.equal((await request('/sync',undefined,200,actor)).state.feeds.length,0)

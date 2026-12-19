@@ -34,7 +34,7 @@ async function archive(q:Query,p:Row){
 export async function apply(q:Query,p:Row,u:Row,b:Row,bytes?:Buffer):Promise<Row>{
   const admin=u.role!=='actor',s:State=p.state,r=p.run,now=Date.now(),op=b.op
   check(admin||actorOps.includes(op),'Access denied',403)
-  check(!['account','import','settings'].includes(op)||u.role==='owner','Owner required',403)
+  check(!['account','import','settings','deleteAsset','releaseBackup'].includes(op)||u.role==='owner','Owner required',403)
   if(['upload','complete','chunk'].includes(op))return upload(q,u,p,b,bytes)
   if(!admin&&r)check(r.target===u.id&&r.devices.includes(u.device)&&!['Paused','Cancelled','Stopped','Failed','Completed'].includes(r.phase),'Take locked',409)
   await checkMedia(q,p,u,b)
@@ -77,6 +77,26 @@ export async function apply(q:Query,p:Row,u:Row,b:Row,bytes?:Buffer):Promise<Row
       timeline(next,config)
       await q('INSERT INTO scene(id,project,title,config,baseline) VALUES($1,$2,$3,$4,$5)',[uid,p.id,str(b.title,100,true),config,next])
       return {id:uid,count:b.selected.length}
+    }
+    case 'releaseBackup':{
+      check(!r&&b.confirm===b.backup&&typeof b.backup==='string'&&b.backup.length>0,'Confirm the retired backup ID')
+      await q('DELETE FROM backup_asset WHERE backup=$1',[b.backup])
+      break
+    }
+    case 'deleteAsset':{
+      check(!r&&b.confirm===b.id,'Stop the take and confirm the full asset ID')
+      const [asset]=await q('SELECT * FROM asset WHERE project=$1 AND id=$2 FOR UPDATE',[p.id,b.id])
+      check(asset&&['ready','failed'].includes(asset.status),'Asset unavailable or transferring')
+      check(!asset.device&&!asset.take&&!asset.options?.originalDevice,'Recordings are retained')
+      check(!JSON.stringify(s).includes(asset.id),'Referenced by project content')
+      const refs=await q(`SELECT 'preset' AS label FROM scene WHERE strpos(config::text||baseline::text,$1)>0
+        UNION ALL SELECT 'take' FROM take WHERE strpos(run::text||state::text,$1)>0
+        UNION ALL SELECT backup FROM backup_asset WHERE asset::text=$1 LIMIT 1`,[asset.id])
+      check(!refs.length,'Retained by '+refs[0]?.label)
+      await q('INSERT INTO retired_asset(id,project,operator,versions) VALUES($1,$2,$3,$4)',[asset.id,p.id,u.id,asset.versions])
+      await q('DELETE FROM chunk WHERE asset=$1',[asset.id])
+      await q('DELETE FROM asset WHERE id=$1',[asset.id])
+      break
     }
     case 'bulkArchive':{
       check(!r&&Array.isArray(b.ids)&&b.ids.length>0&&b.ids.length<=100,'Select 1–100 records outside a take')
