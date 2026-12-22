@@ -25,3 +25,5 @@ Notifications and Cues saves reusable queue versions. A fresh run takes its star
 After Stop, use Preview results on the archive. Select new posts, comments, messages or relationships and include their dependencies. Save under a new preset name. Check count overrides and the remaining cues before preparation. Previous takes and recordings stay in place. Download take and originals to review actual files from that run.
 
 The owner can remove unused admin uploads after a full-ID confirmation. Project content, presets, takes, backups and device originals block removal. Release backup references only after deliberately retiring that backup. This action never deletes a backup archive. Rehearse native push only on a configured phone with a notification assigned to the active profile.
+
+See [Director Studio and crowd presets](director.md) for opt-in presentations and the five-minute rehearsal.

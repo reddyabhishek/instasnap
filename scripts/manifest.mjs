@@ -14,7 +14,7 @@ for(const variant of ['cloud','set']){
 }
 if(!apks.cloud||Object.values(apks).some(x=>x.versionCode!==apks.cloud.versionCode))throw Error('Check APK versions')
 const commit=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()
-const result={commit,version:apks.cloud.versionName,code:apks.cloud.versionCode,apks,api:1,schema:1,
+const result={commit,feature:"director-2.1",version:apks.cloud.versionName,code:apks.cloud.versionCode,apks,api:1,schema:1,
   previousApi:1,previousSchema:1,image:dir?readFileSync(dir+'/image.id','utf8').trim():null,
   sha256:Object.fromEntries(files.map(f=>[f,createHash('sha256').update(readFileSync(f)).digest('hex')]))}
 mkdirSync('artifacts',{recursive:true})

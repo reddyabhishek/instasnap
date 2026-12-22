@@ -89,7 +89,7 @@ jobs:
           printf '%s' "$KEY" | base64 -d > "$SIGNING_DIR/film.p12"
           printf '%s' "$PASSWORD" > "$SIGNING_DIR/password"
           unset KEY PASSWORD
-          export VERSION_CODE="$(date -u +%s)" VERSION_NAME="2.0.$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
+          export VERSION_CODE="$(date -u +%s)" VERSION_NAME="2.1.$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
           bash scripts/android --no-daemon assembleCloudRelease
           apk=apps/android/app/build/outputs/apk/cloud/release/app-cloud-release.apk
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/signer"

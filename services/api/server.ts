@@ -1,3 +1,5 @@
+import {page,revision} from './director.ts'
+import {resolveWorld} from '../../packages/contracts/director.ts'
 import {exportBundle,importBundle} from './portable.ts'
 import Fastify from 'fastify'
 import cookie from '@fastify/cookie'
@@ -83,6 +85,27 @@ async function auth(req:any,admin?:boolean){
   u.sessionId=sha(u.id+String(u.until_at.getTime()))
   return u
 }
+app.get(prefix+'/admin/director/:kind/:id',async(req:any)=>{
+  const u=await auth(req,true)
+  check(u.role!=='viewer','Operator required',403)
+  return transaction(q=>revision(q,u.project,req.params.id,req.params.kind))
+})
+app.get(prefix+'/director/list',async(req:any)=>{
+  const u=await auth(req,false)
+  return transaction(async q=>{
+    const [{run}]=await q('SELECT run FROM project WHERE id=$1',[u.project])
+    check(run?.world&&run.target===u.id&&run.devices.includes(u.device),'No assigned presentation',403)
+    check(req.query.world===run.world&&Number(req.query.epoch)===run.epoch,'Stale revision',409)
+    return page(await revision(q,u.project,run.world),run,req.query.list,req.query.after)
+  })
+})
+app.get(prefix+'/admin/manifest',async(req:any,reply)=>{
+  const user=await auth(req,true)
+  check(user.role==='owner','Owner required',403)
+  const path='/crew/manifest.json'
+  check(secure&&await stat(path).then(s=>s.isFile(),()=>false),'Manifest unavailable',404)
+  return reply.type('application/json').send(createReadStream(path))
+})
 app.get(prefix+'/admin/release/:variant',async(req:any,reply)=>{
   const user=await auth(req,true)
   check(user.role==='owner','Owner required',403)
@@ -122,7 +145,7 @@ app.get(prefix+'/media/:id/:name',async(req:any,reply)=>{
   if(u.role==='actor'&&a.owner!==u.id){
     const [p]=(await db.query('SELECT run,state FROM project')).rows
     check(!p.run||p.run.target===u.id&&p.run.devices.includes(u.device),'Take restricted',403)
-    check(name!=='source'&&(accessible(p.state,u.id,story(p.run,Date.now())).has(id)||p.run?.prepared===id&&p.run.target===u.id&&p.run.devices.includes(u.device)),'Access denied',403)
+    check(name!=='source'&&(accessible(p.state,u.id,story(p.run,Date.now())).has(id)||p.run?.material?.includes(id)||p.run?.prepared===id&&p.run.target===u.id&&p.run.devices.includes(u.device)),'Access denied',403)
   }
   return stream(req,reply,a,name)
 })
@@ -147,12 +170,14 @@ for(const admin of [true,false]){
         delete run.owner
       }
       const versions:Row={}
-      if(!admin&&!p.run)for(const name of ['Home','Reels','Stories','Search'])if(req.query[name])versions[name]=req.query[name]
+      if(!admin&&!p.run)for(const name of ['Home','Reels','Stories','Search','Following'])if(req.query[name])versions[name]=req.query[name]
       const state=admin?p.state:visible(p.state,u.id,at,versions)
       for(const row of [...state.profiles,...state.posts,...state.comments])for(const m of Object.values<Row>(row.metrics||{}))m.display=formatted(m)
       const [cursor]=await q('SELECT coalesce(max(seq),0) AS seq FROM outbox')
       const result:Row={state,run,role:u.role,id:u.id,project:p.id,epoch:p.epoch,revision:p.revision,at,now,cursor:cursor.seq}
       if(admin){
+        result.director=await q('SELECT id,title,kind,created FROM director_revision WHERE project=$1 AND NOT retired ORDER BY created DESC',[p.id])
+        result.build={sha:process.env.REVISION||'local',feature:'director-2.1',schema:1}
         result.devices=await devices(q)
         result.errors=run?ready(run,result.devices,now):[]
         result.scenes=await q('SELECT id,title,config,created FROM scene ORDER BY created DESC')
@@ -166,6 +191,23 @@ for(const admin of [true,false]){
       }else{
         const ids=accessible(p.state,u.id,at)
         if(run?.prepared)ids.add(run.prepared)
+        if(run?.world){
+          const w=await revision(q,u.project,run.world)
+          run.material.forEach(a=>ids.add(a))
+          const view=resolveWorld(p.state,w,u.id,run.changes)
+          for(const row of [...state.posts,...state.profiles]){
+            Object.assign(row,w.appearance[row.id]||{})
+            row.metrics??={}
+            for(const [key,m] of Object.entries(view.numbers))if(key.startsWith(row.id+'/'))row.metrics[key.split('/')[1]]=m
+          }
+          result.view=view
+          if(req.query.world!==run.world){
+            const {people,comments,threads,lists,appearance,recent,tags}=w
+            result.world={id:run.world,people,comments,threads,lists,appearance,recent,tags}
+          }
+          delete run.changes
+        }
+        delete state.settings.directorDefaults
         result.assets=await q("SELECT id,video,versions FROM asset WHERE status='ready' AND id=ANY($1::uuid[])",[[...ids]])
       }
       return result
@@ -201,7 +243,7 @@ for(const admin of [true,false]){
       if(b.op==='import'&&b.dry)await q('SAVEPOINT preview')
       const count=p.state.alerts.length
       const result=await apply(q,p,u,b,bytes)
-      if(b.op==='preview')return result
+      if(['preview','checkWorld'].includes(b.op))return result
       if(b.op==='import'&&b.dry){await q('ROLLBACK TO preview');return result}
       if(['upload','complete','chunk','retry','pair'].includes(b.op))await emit(q,p,b.op,u.id)
       else await persist(q,p,b.op,u.id)

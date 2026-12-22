@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "InstaSnap",
-    "version": "1.0.0"
+    "version": "1.1.0"
   },
   "servers": [
     {
@@ -959,6 +959,122 @@
           }
         }
       }
+    },
+    "/director/list": {
+      "get": {
+        "operationId": "getDirectorList",
+        "parameters": [
+          {
+            "name": "list",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "in": "query"
+          },
+          {
+            "name": "world",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "in": "query"
+          },
+          {
+            "name": "epoch",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "in": "query"
+          },
+          {
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "in": "query"
+          }
+        ],
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "Problem response"
+          }
+        }
+      }
+    },
+    "/admin/director/{kind}/{id}": {
+      "get": {
+        "operationId": "getAdminDirector",
+        "parameters": [
+          {
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "in": "path"
+          },
+          {
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "in": "path"
+          }
+        ],
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "Problem response"
+          }
+        }
+      }
+    },
+    "/admin/manifest": {
+      "get": {
+        "operationId": "getAdminManifest",
+        "parameters": [],
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "Problem response"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1013,7 +1129,15 @@
               "reset",
               "control",
               "import",
-              "alert"
+              "alert",
+              "generateCrowd",
+              "savePack",
+              "retirePack",
+              "directorFlag",
+              "defaults",
+              "checkWorld",
+              "publishWorld",
+              "perform"
             ]
           },
           "epoch": {

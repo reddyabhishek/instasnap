@@ -34,3 +34,11 @@ CREATE TABLE IF NOT EXISTS backup_asset(
 CREATE TABLE IF NOT EXISTS retired_asset(
  id uuid PRIMARY KEY, project uuid NOT NULL REFERENCES project, operator uuid NOT NULL REFERENCES account,
  versions jsonb NOT NULL, created timestamptz DEFAULT now(), removed timestamptz);
+
+-- Additive feature revision. Older binaries can continue to operate with these tables present.
+CREATE TABLE IF NOT EXISTS director_revision(
+ id uuid PRIMARY KEY, project uuid NOT NULL REFERENCES project, kind text NOT NULL CHECK(kind IN ('pack','world')),
+ title text NOT NULL, body jsonb NOT NULL, created timestamptz NOT NULL DEFAULT now(), retired boolean NOT NULL DEFAULT false);
+CREATE INDEX IF NOT EXISTS director_project ON director_revision(project,kind,created);
+CREATE TABLE IF NOT EXISTS director_name(
+ project uuid REFERENCES project, username text NOT NULL, identity text NOT NULL, PRIMARY KEY(project,username));

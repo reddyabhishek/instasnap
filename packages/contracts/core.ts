@@ -4,7 +4,7 @@ export interface State {
   alerts: Row[]; feeds: Row[]; events: Row[]; reports: Row[]; settings: Row
 }
 export const empty = ():State => ({profiles:[],posts:[],comments:[],messages:[],edges:[],alerts:[],feeds:[],events:[],reports:[],settings:{zone:'Asia/Kolkata',published:{},apply:0}})
-export const lists = ['Home','Reels','Search','Stories']
+export const lists = ['Home','Reels','Search','Stories','Following']
 export const metrics = ['views','likes','comments','shares','reposts','saves','followers','following']
 export const roles = ['owner','operator','viewer']
 export class Problem extends Error {
@@ -46,9 +46,9 @@ export function formatted(m:Row){
   const n=BigInt(value(m))
   if(m.format==='group')return n.toLocaleString('en-US')
   if(m.format!=='compact'||n<1000n)return String(n)
-  const d=n>=1000000n?1000000n:1000n
+  const d=m.director&&n>=1000000000n?1000000000n:n>=1000000n?1000000n:1000n
   const part=n*10n/d%10n
-  return String(n/d)+(part?'.'+part:'')+(d===1000n?'K':'M')
+  return String(n/d)+(part?'.'+part:'')+(d===1000n?'K':d===1000000n?'M':'B')
 }
 export function setMetric(row:Row,key:string,b:Row){
   const m=metric(row,key)

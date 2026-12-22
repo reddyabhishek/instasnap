@@ -49,7 +49,7 @@ class MainActivity:ComponentActivity(){
         setContent{
             val scope=rememberCoroutineScope()
             val model=remember{Model(this,scope)}
-            MaterialTheme(colorScheme=lightColorScheme(primary=Blue,background=Color.White,surface=Color.White,onSurface=Ink)){
+            MaterialTheme(typography=Typography(bodyLarge=androidx.compose.ui.text.TextStyle(fontSize=14.sp,lineHeight=20.sp)),colorScheme=lightColorScheme(primary=Blue,background=Color.White,surface=Color.White,onSurface=Ink)){
                 Stage(model)
             }
         }
@@ -72,10 +72,10 @@ class Push:FirebaseMessagingService(){
     }
 }
 data class Screen(val name:String,val ref:String="",val key:String=uuid())
-val Ink=Color(0xff111111)
-val Grey=Color(0xff737373)
-val Blue=Color(0xff0095f6)
-val Red=Color(0xffed4956)
+val Ink=Color(0xff171a21)
+val Grey=Color(0xff777d86)
+val Blue=Color(0xff4ea9b5)
+val Red=Color(0xffe84d69)
 class Model(val activity:MainActivity,val scope:CoroutineScope){
     val link=shared(activity)
     val vault=link.vault
@@ -127,8 +127,31 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
     val phase get()=run.s("phase")
     val filming get()=phase in listOf("Armed","Running","Paused","Completed")
     val epoch get()=data.optInt("epoch")
-    fun rows(k:String)=state.list(k)
-    fun find(k:String,id:String)=rows(k).firstOrNull{it.uid==id}?:J()
+    var highlight by mutableStateOf("")
+    private var indexed:J?=null
+    private var peopleIndex=emptyMap<String,J>()
+    fun rows(k:String):List<J> = when(k){
+        "profiles"->state.list(k)+world.list("people")
+        "comments"->view.list("added")+state.list(k)+world.list(k)
+        "alerts"->state.list(k)+view.list(k)
+        else->state.list(k)
+    }
+    fun find(k:String,id:String):J{
+        if(k=="profiles"&&id.startsWith("crowd:")){
+            if(indexed!==world){
+                indexed=world
+                peopleIndex=world.list("people").associateBy{it.uid}
+            }
+            val p=peopleIndex[id]?:return J()
+            val result=J(p.toString())
+            val overrides=world.row("appearance").row(id)
+            for(key in overrides.keys())result.put(key,overrides.get(key))
+            val numbers=J()
+            for(key in listOf("posts","followers","following","mutuals"))numbers.put(key,view.row("numbers").optJSONObject("$id/$key"))
+            return result.put("metrics",numbers)
+        }
+        return state.list(k).firstOrNull{it.uid==id}?:J()
+    }
     fun name(id:String)=find("profiles",id).s("username")
     fun feed(k:String)=rows("feeds").firstOrNull{it.s("name")==k}?:J()
     fun ordered(k:String)=feed(k).list("entries").mapNotNull{e->find("posts",e.s("post")).takeIf{it.uid.isNotEmpty()}}
@@ -142,7 +165,7 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
     }
     fun direct(cmd:J){
         direction=cmd.uid
-        history.clear();sheet=""
+        history.clear();sheet="";highlight=""
         val route=cmd.s("route").ifEmpty{"Home"}
         val next=Screen(route,cmd.s("ref"))
         itemIndex=cmd.optInt("index",0)
@@ -151,10 +174,12 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
         if(tag!=null)positions[tag]=cmd.optLong("seek",0)
         playing=!cmd.optBoolean("paused")
         screen=next
+        if(route=="Post"&&cmd.optBoolean("expanded"))panel("Comments",next.ref)
     }
     fun readDate(at:Long,pattern:String="d MMM yyyy"):String=Instant.ofEpochMilli(at).atZone(ZoneId.of(state.row("settings").s("zone").ifBlank{"Asia/Kolkata"})).format(DateTimeFormatter.ofPattern(pattern))
     fun now()=SystemClock.elapsedRealtime()+clock
     fun go(route:String,id:String="",root:Boolean=false){
+        highlight=""
         if(root)history.clear() else history.add(screen)
         screen=Screen(route,id)
         sheet="";playing=true
@@ -162,8 +187,20 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
     }
     fun back(){if(sheet!="")sheet="" else screen=history.removeLastOrNull()?:Screen("Home")}
     fun panel(name:String,item:String=""){sheet=name;ref=item}
-    fun edge(kind:String,item:String)=rows("edges").any{it.s("kind")==kind&&it.s("ref")==item&&it.s("author")==me}
-    fun toggle(kind:String,item:String,on:Boolean=!edge(kind,item))=act("edge","kind" to kind,"ref" to item,"on" to on)
+    fun edge(kind:String,item:String):Boolean{
+        val flags=view.row("states")
+        if(kind=="follow"&&relationship(item).has("following"))return relationship(item).optBoolean("following")
+        if(flags.has("$kind/$item"))return flags.optBoolean("$kind/$item")
+        if(kind=="commentLike"&&item.startsWith("comment:"))return view.row("changes").row(item).optBoolean("liked",world.list("comments").find{it.uid==item}?.optBoolean("liked")?:false)
+        return rows("edges").any{it.s("kind")==kind&&it.s("ref")==item&&it.s("author")==me}
+    }
+    fun toggle(kind:String,item:String,on:Boolean=!edge(kind,item)){
+        when{
+            kind=="follow"&&(item.startsWith("crowd:")||relationship(item).length()>0)->perform("follow",item,on)
+            kind=="commentLike"&&item.startsWith("comment:")->perform("commentLike",item,on)
+            else->act("edge","kind" to kind,"ref" to item,"on" to on)
+        }
+    }
     fun act(op:String,vararg pairs:Pair<String,Any?>){
         val b=obj("op" to op,"epoch" to epoch,"project" to data.s("project"),"take" to run.uid,*pairs)
         val user=me
@@ -194,6 +231,16 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
     fun openAlert(n:J){
         val ref=n.s("ref")
         if(n.s("to")!=me)return
+        if(n.has("screen")){
+            perform("open",n.uid)
+            val dest=n.s("destination")
+            when(n.s("screen")){
+                "Comments"->{go("Post",n.s("post"));highlight=dest;panel("Comments",n.s("post"))}
+                "People"->panel("group",dest)
+                else->go(n.s("screen"),dest)
+            }
+            return
+        }
         act("read","ref" to n.uid)
         when(n.s("type")){
             "follow"->go("Profile",n.s("author"))
@@ -212,7 +259,7 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
         "camera" to permit(Manifest.permission.CAMERA),"mic" to permit(Manifest.permission.RECORD_AUDIO),
         "flash" to activity.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH),
         // The v1 server reads build as the cue protocol. Keep it stable across APK updates.
-        "build" to 1,"androidVersionCode" to BuildConfig.VERSION_CODE,"free" to activity.filesDir.usableSpace,"os" to Build.VERSION.RELEASE,"model" to Build.MODEL,
+        "director" to 2,"world" to world.uid,"build" to 1,"androidVersionCode" to BuildConfig.VERSION_CODE,"free" to activity.filesDir.usableSpace,"os" to Build.VERSION.RELEASE,"model" to Build.MODEL,
         "battery" to activity.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),
         "width" to activity.resources.configuration.screenWidthDp,"uncertainty" to uncertainty,"push" to vault.get("push"),"cursor" to data.s("cursor"))
     suspend fun listen(){
@@ -254,7 +301,13 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
     }
     suspend fun update(){
         val user=me
-        val result=withContext(Dispatchers.IO){link.api("/sync"+versions)}
+        val pin=world
+        val query=if(pin.uid.isNotBlank())"?world="+pin.uid else versions
+        val result=withContext(Dispatchers.IO){link.api("/sync"+query)}
+        if(result.optLong("revision")<data.optLong("revision"))return
+        val expected=result.row("run").s("world")
+        if(expected!=""&&expected==pin.uid)result.put("world",pin)
+        if(expected!=result.row("world").uid)return
         if(result.uid!=me||user!=me||result.s("project")!=vault.get("project")||result.optInt("epoch")<lastEpoch)return
         val fresh=result.row("run")
         val newEpoch=result.optInt("epoch")

@@ -1,3 +1,4 @@
+import {Crowd,Director} from './director.tsx'
 import React,{useState,useEffect,useRef} from 'react'
 import {createRoot} from 'react-dom/client'
 import {api,transfer,media,download} from './client.ts'
@@ -6,7 +7,7 @@ import type {Row} from '../../packages/contracts/core.ts'
 import {Studio} from './studio.tsx'
 import './style.css'
 
-const pages=['Overview','Profiles','Content','Feeds','Messages','Notifications and Cues','Scenes and Takes','Devices','Imports and Exports','Audit','Project']
+const pages=['Overview','Profiles','Content','Feeds','Messages','Notifications and Cues','Scenes and Takes','Devices','Imports and Exports','Audit','Project','Director Studio','Crowd']
 const brand=<strong className="brand"><i/>InstaSnap</strong>
 export const opts=(rows:Row[])=>rows.filter(r=>!r.archived).map(r=><option key={r.id} value={r.id}>{r.username||r.label||r.title||((r.kind||'')+' '+(r.caption||'').slice(0,28)+' · '+r.id.slice(0,8))}</option>)
 export function Field({name,value,set,items,type='text',...rest}:any){
@@ -70,7 +71,7 @@ function App(){
    }catch(e){msg(String(e))}finally{wait(false)}
  }
  const change=(p:number)=>{if(!dirty.current||confirm('Leave unsaved changes?')){dirty.current=false;editRev.current='';go(p);msg('')}}
- return <div className="shell"><aside>{brand}<small>CONTROL CENTRE</small><nav>{pages.map((label,i)=><button key={label} aria-current={page===i} onClick={()=>change(i)}>{label}</button>)}</nav>
+ return <div className="shell"><aside>{brand}<small>{d.build?.feature} · {((import.meta as any).env.VITE_REVISION||d.build?.sha)?.slice(0,7)}</small><nav>{pages.map((label,i)=><button key={label} aria-current={page===i} onClick={()=>change(i)}>{label}</button>)}</nav>
  <button onClick={async()=>{await api('/logout',{});put(null)}}>Sign out · {d.role}</button></aside>
  <main><header><h1>{pages[page]}</h1><span className="badge">{d.run?.phase||'Off take'} · {d.epoch}</span><button onClick={()=>{editRev.current='';load()}}>Refresh</button></header>
  {message&&<div role="status">{message}<button onClick={()=>msg('')}>×</button></div>}
@@ -105,6 +106,8 @@ function Manager({page,d,save,msg,load}:any){
   return <section><h2>Counts · {row.username||row.caption||row.id}</h2><div className="form">{g('key','Metric',row.username?metrics.slice(6):metrics.slice(0,6))}{g('mode','Add baseline or lock exact',['add','lock'])}{g('amount','Value')}{g('format','Format',['exact','compact','group'])}{g('label','Label override')}</div>
   <button onClick={async()=>{if(await save({...extra,op:'metric',ref:detail}))show('')}}>Set displayed count to {preview}</button></section>
  }
+ if(page===11)return <Director {...{d,save,msg}}/>
+ if(page===12)return <Crowd {...{d,save,msg}}/>
  if(page===0)return <><div className="stats">{[['Profiles',s.profiles.length],['Posts',s.posts.length],['Originals',(d.assets.reduce((sum,a)=>sum+Number(a.size),0)/1048576).toFixed(1)+' MB'],['Cues fired',Object.keys(d.run?.done||{}).length]].map(([k,v])=><div key={k}><small>{k}</small><b>{v}</b></div>)}</div>
  <h2>Devices</h2>{devices}<h2>Recent uploads</h2>{uploads}<p>{d.push?'Native push configured':'Native push not configured'}</p></>
  if(page===1)return <><section><h2>{x.id?'Edit':'Create'} profile</h2><div className="form">{f('username','Username')}{f('name','Display name')}{f('password',x.id?'New password (optional)':'Password',null,'password')}{f('bio','Biography')}{f('role','Role slot')}{f('avatar','Avatar',opts(assets.filter(a=>!a.video)))}</div>
@@ -153,7 +156,7 @@ function Manager({page,d,save,msg,load}:any){
     }catch(e){msg(String(e))}
   }
   return <>{d.role==='owner'&&<section><h2>Portable project</h2>
-  <a href="/api/v1/admin/release/cloud" download>Download Android APK</a>
+  <a href="/api/v1/admin/release/cloud" download>Download Android APK</a> · <a href="/api/v1/admin/manifest" download>Release manifest</a>
   <p>Stop the take and finish all uploads before export. Restore to an empty server, set new actor passwords and pair devices again.</p>
   <a href="/api/v1/admin/bundle" download>Download project with originals and derivatives</a>
   <label>Project archive<input type="file" accept=".tar" onChange={e=>set({bundle:e.target.files?.[0],importId:id()})}/></label>

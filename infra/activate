@@ -51,7 +51,7 @@ case "$1" in
     exit 0;;
   deploy)
     (cd "$dir"; sha256sum -c SHA256SUMS --quiet)
-    chmod 644 "$dir/cloud.apk" "$dir/Caddyfile"
+    chmod 644 "$dir/manifest.json" "$dir/cloud.apk" "$dir/Caddyfile"
     docker load -i "$dir/image.tar.gz"
     docker image inspect "$APP_IMAGE" -f '{{.Id}}' > "$dir/runtime-id"
     actual=$(docker save "$APP_IMAGE" | python3 "$dir/image-config.py")
@@ -84,6 +84,9 @@ import {readFileSync} from "node:fs"
 const secret=readFileSync(0,"utf8").trim()
 await db.query("INSERT INTO account(project,login,secret,role) SELECT id,$1,$2,$1 FROM project WHERE NOT EXISTS(SELECT FROM account WHERE role=$1)",["owner",secret])
 await db.end()' <owner-verifier
+compose exec -T api node services/api/director-smoke.ts
+# Only opt-in scenes use the new projection. Preserve explicit owner opt-outs.
+query "UPDATE project SET state=jsonb_set(state,'{settings,director}','true'::jsonb),revision=revision+1 WHERE run IS NULL AND NOT (state->'settings' ? 'director')"
 compose up -d --no-build --wait caddy
 healthy
 if [[ -z "$current" ]]; then backup; fi
