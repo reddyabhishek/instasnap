@@ -19,7 +19,9 @@ backup(){
   python3 "$dir/backup.py" "$(compose ps -q db)" "$(docker volume inspect instasnap-shoot_media --format '{{.Mountpoint}}')" "$dir"
 }
 healthy(){
-  test "$(docker inspect "$(compose ps -q api)" --format '{{.Image}}')" = "$(cat "$dir/image-id")" || return 1
+  local actual
+  actual=$(docker inspect "$(compose ps -q api)" --format '{{.Image}}') || return 1
+  [[ $actual = "$(cat "$dir/runtime-id")" || $actual = "$(cat "$dir/image-id")" ]] || return 1
   for _ in {1..45}; do
     if curl --max-time 5 --resolve "$SHOOT_HOST:443:127.0.0.1" -fs "https://$SHOOT_HOST/api/v1/ready" >/dev/null; then
       echo "ACTIVE $(cat "$dir/revision")"
@@ -51,7 +53,9 @@ case "$1" in
     (cd "$dir"; sha256sum -c SHA256SUMS --quiet)
     chmod 644 "$dir/cloud.apk" "$dir/Caddyfile"
     docker load -i "$dir/image.tar.gz"
-    test "$(docker image inspect "$APP_IMAGE" -f '{{.Id}}')" = "$(cat "$dir/image-id")"
+    docker image inspect "$APP_IMAGE" -f '{{.Id}}' > "$dir/runtime-id"
+    actual=$(docker save "$APP_IMAGE" | python3 "$dir/image-config.py")
+    test "$actual" = "$(cat "$dir/image-id")" || { echo 'Image config verification failed'; exit 1; }
     rm -f "$dir/image.tar.gz"
     compose pull --policy missing db caddy
     ;;
