@@ -1,0 +1,15 @@
+#!/bin/bash
+set -eu
+test -f /opt/instasnap/ready
+if ! /usr/local/bin/age --version 2>/dev/null | grep -Fxq v1.4.0; then
+  dir=$(mktemp -d)
+  trap 'rm -rf -- "$dir"' EXIT
+  cd "$dir"
+  curl --retry 3 -fsSL https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz -o age.tar.gz
+  echo '63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd  age.tar.gz' | sha256sum -c -
+  tar -xzf age.tar.gz age/age
+  install -m 755 age/age /usr/local/bin/age
+fi
+/usr/local/bin/age -r "$(cat /opt/instasnap/backup-recipient)" < /dev/null >/dev/null
+systemctl enable --now cron
+docker compose version

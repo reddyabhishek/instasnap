@@ -27,7 +27,7 @@ def digest(path):
 def encrypt(path, key):
     out = temp / 'content.age'
     with out.open('wb') as destination:
-        subprocess.run(['age', '-r', recipient, str(path)], stdout=destination, check=True)
+        subprocess.run(['/usr/local/bin/age', '-r', recipient, str(path)], stdout=destination, check=True)
     checksum = base64.b64encode(digest(out).digest()).decode()
     with out.open('rb') as body:
         store.put_object(Bucket=bucket, Key=key, Body=body, ChecksumSHA256=checksum)

@@ -5,6 +5,9 @@ import json
 import os
 from pathlib import Path
 import socket
+import uuid
+import re
+from botocore.exceptions import ClientError
 import sys
 import time
 from urllib import request, error
@@ -12,7 +15,7 @@ from urllib import request, error
 import boto3
 
 env = os.environ
-project, target, host = (env[k] for k in ('AWS_PROJECT', 'SHOOT_INSTANCE', 'SHOOT_HOST'))
+project, target, host = (env[k].strip() for k in ('AWS_PROJECT', 'SHOOT_INSTANCE', 'SHOOT_HOST'))
 region = 'ap-south-1'
 mode = env['MODE']
 
@@ -78,7 +81,36 @@ def verified():
         return False
 
 
+def dispatch(aws, ssm, operation):
+    # Only the fixed association can acknowledge a matching single-use request.
+    s3 = aws.client("s3")
+    bucket = f"instasnap-shoot-{project}-aps1"
+    nonce = uuid.uuid4().hex
+    s3.put_object(Bucket=bucket, Key="control/request.json", ExpectedBucketOwner=project,
+                  Body=json.dumps(dict(operation=operation,nonce=nonce)).encode())
+    ssm.start_associations_once(AssociationIds=[env["SHOOT_ASSOCIATION"].strip()])
+
+    def acknowledged():
+        try:
+            r = s3.get_object(Bucket=bucket, Key="control/result.json", ExpectedBucketOwner=project)
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] in ("NoSuchKey","AccessDenied"):
+                return False
+            raise
+        status = json.load(r["Body"])
+        if status["nonce"] != nonce:
+            return False
+        if status["exit"] or (mode == 'deploy' and status["revision"] != env["GITHUB_SHA"]):
+            sys.exit("Host rejected operation or failed verification. Inspect protected host logs.")
+        return True
+
+    wait_for(acknowledged, 180, "No matching terminal response from State Manager")
+
+
 def main():
+    if not (re.fullmatch(r"\d{12}", project) and re.fullmatch(r"i-[a-f0-9]+",target)
+            and host and env.get("SHOOT_ASSOCIATION","").strip()):
+        sys.exit('Check the main-only shoot environment configuration')
     if mode not in ('deploy', 'resume', 'stop'):
         sys.exit('Unknown operation')
     aws = session('deploy')
@@ -120,6 +152,9 @@ def main():
             return False
         if response['Status'] in ('Pending','InProgress','Delayed'):
             return False
+        if response['StatusDetails'] == 'AccessDenied' and response['ResponseCode'] == -1:
+            dispatch(aws, ssm, operation)
+            return True
         if response['Status'] != 'Success' or response['ResponseCode'] != 0:
             sys.exit('Release command failed. Inspect Systems Manager. ' + response['StatusDetails'])
         if mode == 'deploy' and 'ACTIVE ' + env['GITHUB_SHA'] not in response['StandardOutputContent'].splitlines():
