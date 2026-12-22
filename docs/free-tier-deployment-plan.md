@@ -1,4 +1,35 @@
-# InstaSnap deployment decision · 19 December 2026
+# Manual shoot release · 22 December 2026
+
+Use **Build APK and deploy** from Actions on main. Only deploy builds a new version. The GitHub shoot environment permits main only, with manual dispatch and no additional reviewer. The protected branch requires eligible checks. Pull requests get no production secrets. Keep actions pinned to reviewed commits. Recheck action provenance and the dependency locks when upgrading. The shoot environment stores ANDROID_KEYSTORE_BASE64, ANDROID_KEY_PASSWORD, AWS_PROJECT, SHOOT_INSTANCE and SHOOT_HOST. Never upload a release to the public repository. The owner login is separate from GitHub. Keep the signing identity, local Terraform state and backup identity on encrypted crew storage with a second offline copy.
+
+## Small shoot scope
+
+The selected Region is Mumbai. The Free plan and empty starting inventory were checked on 22 December via STS, Free Tier, EC2, S3 and Price List. The exact pool, expiry and project data are private in the operator assessment. Share the pool across the entire project. Gross values consume temporary credits. No upgrades or uncovered spending are authorized.
+
+|Service|First 30 days, USD before credits|Stop action|
+|---|---|---|
+|EC2 t3.small Linux, standard CPU credits, PostgreSQL on host|120 hours × 0.0224|Stop after shooting|
+|Encrypted gp3|30 GB × 0.0912|Retained on stop|
+|Elastic IPv4|720 h × 0.005|Retained on stop|
+|Private versioned S3, encrypted recovery points and release transport|8 GB × 0.025 plus 10k writes × 0.000005 and 10k reads × 0.0000004|Export and verify originals before cleanup|
+|Outbound transfer|Use the remaining shared free allowance first, then 0.1093/GB modeled|Minimize external streaming|
+|Local logs, standard GitHub public-repo runners, IAM OIDC and standard Systems Manager commands|No paid runner, NAT gateway, managed database, registry or log ingestion|Rotate logs, retain neutral CI artifacts one day|
+
+Use scripts/cost-model.py. At 120 hours the estimate is $9.28 against shared credits before excess transfer. This is a forecast. Storage includes versions and transient bundles. The app limits new original assets to 2 GiB and checks disk headroom. Export to local storage before reaching that limit. The original heavy workload below still requires the local set. Cloud and local data are separate. Staging uses isolated Compose in CI. Physical phone and recovery time objectives require a crew rehearsal.
+
+## Operation and recovery
+
+Use one operator for Terraform and one protected workflow for production. Reassess by January 21, 2027, and before each shoot. Block new builds and resumes below $25 or 30 days of Free coverage. The AWS budget is delayed and cannot enforce this limit. Never upgrade. Before losing coverage, export the project and each take to crew storage, download the backups, verify a separate restore and stop. After operator authorization, remove retained volumes, all bucket versions, IP and deployment infrastructure. Stopping alone leaves storage and IPv4 usage.
+
+The server refuses deploy or stop with an active take, pending processing or /opt/instasnap/shoot.lock. Release the manual lock only after stopping and recording the operator and reason. Each deploy checks the bundle, image ID, TLS, API and worker health. Keep schema 1 backward compatible. On activation failure the host attempts to restart the previous release. To revert code, revert the source via a checked PR and redeploy with a higher version code. Never uninstall to downgrade.
+
+The host encrypts database and media with age before updates and shutdown, hourly while running and after completed takes on the next minute check. Each complete backups/ recovery point ends with index.json.age. Decrypt offline with the private backup identity, check the version and SHA-256 for every referenced object, restore the dump into an isolated PostgreSQL 17 database, and recreate the media tree from the index. Keep 7 daily and 4 weekly points on crew storage. No automated deletion of backup objects. Monitor usage and verify archives while connected. Release transport expires separately after two days plus noncurrent version expiry.
+
+---
+
+## Historical capacity assessment for the larger workload
+
+### InstaSnap deployment decision · 19 December 2026
 
 **Local only.** Approved incremental AWS workload, usage value, credits consumed and out-of-pocket spend are all zero. No cloud hostname is live. Do not point DNS at the laptop. One included, email-only AWS budget monitors net monthly actual cost above zero. No actions or reports are enabled. The exact balance, plan expiry, resource counts, billing destination and identity evidence are restricted to the operator's .private/assessment directory. The project number returned by STS matched the plan. No existing host qualified for reuse.
 

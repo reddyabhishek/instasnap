@@ -1,15 +1,32 @@
-name: Cloud deployment blocked
-on: workflow_dispatch
+name: InstaSnap • Build APK and deploy
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        description: Deploy a new build, resume the installed release, or back up and stop
+        options: [deploy, resume, stop]
+        required: true
+        default: deploy
 permissions:
   contents: read
 concurrency:
   group: production
   cancel-in-progress: false
 jobs:
-  gate:
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    steps:
-      - run: |
-          echo '::error::Cloud deployment is disabled. Use the verified local release. See docs/free-tier-deployment-plan.md.'
-          exit 78
+  verify:
+    if: github.repository == 'reddyabhishek/instasnap' && github.ref == 'refs/heads/main' && inputs.operation == 'deploy'
+    uses: ./.github/workflows/ci.yml
+  release:
+    needs: verify
+    if: >-
+      always() && !cancelled() && github.repository == 'reddyabhishek/instasnap' &&
+      github.ref == 'refs/heads/main' &&
+      ((inputs.operation == 'deploy' && needs.verify.result == 'success') ||
+      inputs.operation == 'resume' || inputs.operation == 'stop')
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/release.yml
+    with:
+      operation: ${{ inputs.operation }}

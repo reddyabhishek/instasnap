@@ -1,0 +1,30 @@
+{
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "ec2:StartInstances"
+      ],
+      "Resource": "arn:aws:ec2:ap-south-1:PROJECT:instance/INSTANCE"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "ssm:SendCommand",
+      "Resource": [
+        "arn:aws:ssm:ap-south-1:PROJECT:document/InstaSnapRelease",
+        "arn:aws:ec2:ap-south-1:PROJECT:instance/INSTANCE"
+      ]
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "ssm:GetCommandInvocation",
+        "ssm:DescribeInstanceInformation",
+        "ec2:DescribeInstances",
+        "freetier:GetAccountPlanState"
+      ],
+      "Resource": "*"
+    }
+  ],
+  "Version": "2012-10-17"
+}

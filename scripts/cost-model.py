@@ -46,3 +46,7 @@ if file.exists():
     print(state["accountPlanType"], state["accountPlanStatus"], state["accountPlanExpirationDate"])
     print("Balance USD", credit, "gap even if all eligible at gross rates", max(0,total-credit))
     print("After illustrative 20% reserve", credit*D(".8"), "allocatable today", 0)
+
+for runtime in (8,120,720):
+    gross = runtime*D("0.0224")+30*D(".0912")+720*D(".005")+8*D(".025")+10000*D(".0000054")
+    print("Shoot, before excess transfer", runtime, "hours, USD", gross)
