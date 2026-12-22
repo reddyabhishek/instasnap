@@ -1,3 +1,4 @@
+import {pin,studio,revision} from './director.ts'
 import {candidates,promote} from '../../packages/contracts/promotion.ts'
 import {normalizeImport} from '../../packages/contracts/import.ts'
 import {check,feed,get,id,profile,roles,setMetric,social,str} from '../../packages/contracts/core.ts'
@@ -8,7 +9,7 @@ import type {Query} from './db.ts'
 import {buildManifest} from './preparation.ts'
 import {upload} from './media.ts'
 import {parse} from 'csv-parse/sync'
-const actorOps=['edge','editPost','editComment','archive','report','share','message','read','publish','comment','profile','open','refresh','upload','complete','chunk']
+const actorOps=['perform','edge','editPost','editComment','archive','report','share','message','read','publish','comment','profile','open','refresh','upload','complete','chunk']
 async function checkMedia(q:Query,p:Row,u:Row,b:Row){
   const ids=b.op==='publish'?b.assets:[b.asset,b.avatar,b.prepared].filter(Boolean)
   check(Array.isArray(ids)&&ids.length<=10,'Choose up to ten files')
@@ -37,6 +38,7 @@ export async function apply(q:Query,p:Row,u:Row,b:Row,bytes?:Buffer):Promise<Row
   check(!['account','import','settings','deleteAsset','releaseBackup'].includes(op)||u.role==='owner','Owner required',403)
   if(['upload','complete','chunk'].includes(op))return upload(q,u,p,b,bytes)
   if(!admin&&r)check(r.target===u.id&&r.devices.includes(u.device)&&!['Paused','Cancelled','Stopped','Failed','Completed'].includes(r.phase),'Take locked',409)
+  if(['perform','directorFlag','savePack','retirePack','generateCrowd','checkWorld','publishWorld','defaults'].includes(op))return studio(q,p,u,b,story(r,now))
   await checkMedia(q,p,u,b)
   switch(op){
     case 'account':{
@@ -54,6 +56,7 @@ export async function apply(q:Query,p:Row,u:Row,b:Row,bytes?:Buffer):Promise<Row
       check(!r||!admin,'Stop the take before updating login details')
       if(!admin)b.id=u.id
       const row=profile(s,b,admin)
+      check(!(await q('SELECT 1 FROM director_name WHERE project=$1 AND username=$2',[p.id,row.username.toLowerCase()])).length,'Reserved crowd username')
       if(admin){
         if(!b.id)await q("INSERT INTO account(id,project,login,secret,role) VALUES($1,$2,$3,$4,'actor')",[row.id,p.id,row.username.toLowerCase(),await password(b.password)])
         else await q("UPDATE account SET login=$1,secret=coalesce($2,secret) WHERE id=$3 AND role='actor'",[row.username.toLowerCase(),b.password?await password(b.password):null,row.id])
@@ -91,6 +94,7 @@ export async function apply(q:Query,p:Row,u:Row,b:Row,bytes?:Buffer):Promise<Row
       check(!JSON.stringify(s).includes(asset.id),'Referenced by project content')
       const refs=await q(`SELECT 'preset' AS label FROM scene WHERE strpos(config::text||baseline::text,$1)>0
         UNION ALL SELECT 'take' FROM take WHERE strpos(run::text||state::text,$1)>0
+        UNION ALL SELECT 'Director revision' FROM director_revision WHERE strpos(body::text,$1)>0
         UNION ALL SELECT backup FROM backup_asset WHERE asset::text=$1 LIMIT 1`,[asset.id])
       check(!refs.length,'Retained by '+refs[0]?.label)
       await q('INSERT INTO retired_asset(id,project,operator,versions) VALUES($1,$2,$3,$4)',[asset.id,p.id,u.id,asset.versions])
@@ -124,6 +128,7 @@ export async function apply(q:Query,p:Row,u:Row,b:Row,bytes?:Buffer):Promise<Row
     case 'scene':{
       check(!r,'Stop the current take')
       const config=b.config
+      check(!config?.world,'Duplicate this revision in Director Studio')
       check(config&&typeof config==="object","Supply a preset")
       await checkMedia(q,p,u,config)
       check(!JSON.stringify(config).match(/"(password|secret|token|access|credential|session|refreshToken|push|authorization)"\s*:/i),'Do not include credentials in a preset')
@@ -141,6 +146,7 @@ export async function apply(q:Query,p:Row,u:Row,b:Row,bytes?:Buffer):Promise<Row
       if(r){r.endedPhase=r.phase;r.phase='Reset';await archive(q,p)}
       if(scene.config.queue)scene.baseline=snapshot(p.state)
       const {s:next,run}=prepare(scene,p.epoch,u.id)
+      await pin(q,p,next,run,now)
       run.manifest=await buildManifest(q,p.id,next,run,now)
       run.rehearsal=!!(b.rehearsal??r?.rehearsal)
       if(run.rehearsal){run.sound=false;run.haptic=false}
@@ -172,7 +178,29 @@ export async function apply(q:Query,p:Row,u:Row,b:Row,bytes?:Buffer):Promise<Row
         await q("UPDATE account SET disabled=true WHERE id=$1 AND role='actor'",[b.ref])
       }
       const actor=admin?b.author||s.profiles.find(x=>!x.archived)?.id:u.id
+      if(r?.world&&!admin&&op==='message'&&r.changes){
+        const world=await revision(q,p.id,r.world)
+        check(!world.threads.some(t=>t.id===b.to),'Use the prepared conversation instead')
+      }
+      const prior=s.edges.some(e=>e.author===actor&&e.ref===b.ref&&e.kind===b.kind)
       const result=social(s,actor,b,story(r,now),{admin,session:u.sessionId,take:!!r,views:r?.views,silent:admin&&b.silent,history:admin&&b.history})
+      if(r?.world){
+        const change=(ref:string,amount:number)=>r.changes.push({action:'delta',ref,amount,origin:'real',id:id()})
+        if(op==='edge'&&!!b.on!==prior&&result.id){
+          const field=({follow:'followers',storyView:'views',commentLike:'likes'})[b.kind]||b.kind+'s'
+          const ref=b.ref+'/'+field
+          const key=actor+'/'+b.kind+'/'+b.ref
+          r.applied??={}
+          if(b.on||r.applied[key]){
+            change(ref,b.on?1:-1)
+            if(b.kind==='follow')change(actor+'/following',b.on?1:-1)
+          }
+          r.applied[key]=!!b.on
+          if(actor===r.target)r.changes.push({action:'state',ref:b.kind+'/'+b.ref,on:!!b.on,origin:'real'})
+        }
+        if(op==='comment'||op==='share')change(b.ref+'/'+(op==='comment'?'comments':'shares'),1)
+        if(op==='publish')change(actor+'/posts',1)
+      }
       if(op==='publish'&&!admin)trigger(r,'publish',result.id,now,actor)
       return {id:result.id}
     }

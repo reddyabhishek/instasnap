@@ -11,7 +11,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
-import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.*
@@ -40,7 +41,7 @@ val icons=Icons.Outlined
 val White=Color.White
 val Black=Color.Black
 @Composable fun Tap(icon:ImageVector,desc:String,tint:Color=Ink,click:()->Unit){
-    IconButton(onClick=click,modifier=Modifier.size(48.dp)){Icon(icon,desc,tint=tint,modifier=Modifier.size(25.dp))}
+    IconButton(onClick=click,modifier=Modifier.size(48.dp)){Icon(icon,desc,tint=tint,modifier=Modifier.size(24.dp))}
 }
 @Composable fun Action(label:String,tint:Color=Blue,click:()->Unit){
     TextButton(onClick=click){Text(label,color=tint,fontWeight=FontWeight.SemiBold)}
@@ -77,8 +78,8 @@ val Black=Color.Black
 @Composable fun Avatar(m:Model,id:String,size:Int=34,ring:Boolean=false,click:(()->Unit)?=null){
     val avatar=m.find("profiles",id).s("avatar")
     Box(Modifier.size(size.dp).clip(CircleShape).clickable{if(click!=null)click()else m.go("Profile",id)}
-        .then(if(ring)Modifier.border(2.dp,Brush.linearGradient(listOf(Color(0xffffbc42),Color(0xffed2472),Color(0xff7747d9))),CircleShape).padding(4.dp)else Modifier).clip(CircleShape).background(Color(0xffeeeeee)),contentAlignment=Alignment.Center){
-        if(avatar!="")Photo(m.file(avatar,"small"),Modifier.fillMaxSize())else Icon(icons.Person,null,tint=Grey,modifier=Modifier.fillMaxSize(.7f))
+        .then(if(ring)Modifier.border(2.dp,Brush.linearGradient(listOf(Color(0xffffae75),Color(0xffeb7898),Color(0xff4ea9b5))),CircleShape).padding(4.dp)else Modifier).clip(CircleShape).background(Color(0xffeeeeee)),contentAlignment=Alignment.Center){
+        if(avatar.startsWith("art:"))Illustration(avatar)else if(avatar!="")Photo(m.file(avatar,"small"),Modifier.fillMaxSize())else Icon(icons.Person,null,tint=Grey,modifier=Modifier.fillMaxSize(.7f))
     }
 }
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -166,7 +167,8 @@ fun label(p:J,key:String):String{
                         "Post"->{val p=m.find("posts",screen.ref);Column{Header(m,"Post");if(p.uid=="")Text("Post unavailable",Modifier.padding(16.dp))else Column(Modifier.verticalScroll(rememberScrollState())){CardPost(m,p,true)}}}
                         "Profile"->Profile(m,screen.ref.ifEmpty{m.me})
                         "Search"->Search(m)
-                        "Messages","Activity","Thread"->Inbox(m)
+                        "Messages","Activity","Thread","Requests"->Inbox(m)
+                        "Expired"->{Column{Header(m,"Story");Text("This story is no longer available.",Modifier.padding(24.dp))}}
                         "Story"->Story(m)
                         "Dark","Wall"->Wall(m)
                         "Camera"->Camera(m)
@@ -184,7 +186,12 @@ fun label(p:J,key:String):String{
                 }
             }
             if(nav)Row(Modifier.fillMaxWidth().height(56.dp),horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.CenterVertically){
-                for((route,icon) in navItems)Tap(icon,route,ink){
+                for((route,icon) in navItems)Tap(if(screen.name!=route)icon else when(route){
+                    "Home"->Icons.Filled.Home
+                    "Reels"->Icons.Filled.Slideshow
+                    "Profile"->Icons.Filled.Person
+                    else->icon
+                },route,ink){
                     when(route){
                         "Create"->m.panel("Create")
                         "Profile"->m.go(route,m.me,true)
@@ -200,14 +207,16 @@ fun label(p:J,key:String):String{
 }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable fun Home(m:Model){
-    val posts=m.ordered("Home")
+    var tab by remember(m.epoch){mutableStateOf("For you")}
+    val feed=if(tab=="Following"&&m.feed("Following").uid!="")"Following" else "Home"
+    val posts=m.ordered(feed)
     val stories=m.ordered("Stories").distinctBy{it.s("author")}
     val key=m.screen.key
-    val scroll=rememberLazyListState((m.positions[key]?:0L).toInt())
+    val scroll=rememberLazyListState((m.positions[key]?:0L).toInt(),m.run.optInt("offset").coerceAtLeast(0))
     val scope=rememberCoroutineScope()
     val first=(scroll.firstVisibleItemIndex-1).coerceAtLeast(0)
     SideEffect{m.itemIndex=first}
-    Prefetch(m,posts,first,m.feed("Home").optBoolean("loop"))
+    Prefetch(m,posts,first,m.feed(feed).optBoolean("loop"))
     DisposableEffect(key){onDispose{m.positions[key]=scroll.firstVisibleItemIndex.toLong()}}
     Column{
         Row(Modifier.fillMaxWidth().height(56.dp).padding(start=16.dp,end=6.dp),verticalAlignment=Alignment.CenterVertically){
@@ -215,9 +224,16 @@ fun label(p:J,key:String):String{
             listOf("Activity" to icons.FavoriteBorder,"Messages" to icons.Send).forEach{(page,icon)->
                 Box{
                     Tap(icon,page){m.go(page)}
-                    if(m.rows("alerts").any{!it.optBoolean("read")&&(it.s("type")=="message")== (page=="Messages")})
+                    if(m.world.uid!="")BadgeText(m.badge(if(page=="Messages")"main" else "activity"),Modifier.align(Alignment.TopEnd))
+                    else if(m.rows("alerts").any{!it.optBoolean("read")&&(it.s("type")=="message")== (page=="Messages")})
                         Spacer(Modifier.align(Alignment.TopEnd).padding(7.dp).size(8.dp).background(Red,CircleShape))
                 }
+            }
+        }
+        Row(Modifier.padding(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(24.dp)){
+            for(t in listOf("For you","Following"))Column(Modifier.clickable{tab=t;scope.launch{scroll.scrollToItem(0)}}.heightIn(min=44.dp),verticalArrangement=Arrangement.Center){
+                Text(t,color=if(t==tab)Ink else Grey,fontSize=17.sp,fontWeight=FontWeight.SemiBold)
+                Spacer(Modifier.padding(top=6.dp).size(26.dp,3.dp).background(if(t==tab)Blue else White,CircleShape))
             }
         }
         PullToRefreshBox(false,onRefresh={m.versions="";m.refresh++;m.act("refresh","ref" to "Home");scope.launch{scroll.scrollToItem(0)}}){
@@ -227,13 +243,13 @@ fun label(p:J,key:String):String{
                         items(stories){p->
                             val who=p.s("author")
                             Column(horizontalAlignment=Alignment.CenterHorizontally){
-                                Avatar(m,who,68,m.ordered("Stories").any{it.s("author")==who&&!m.edge("storyView",it.uid)}){m.go("Story",p.uid)}
-                                Text(m.name(who),fontSize=12.sp)
+                                Avatar(m,who,60,m.ordered("Stories").any{it.s("author")==who&&!m.edge("storyView",it.uid)}){m.go("Story",p.uid)}
+                                Text(m.name(who),Modifier.widthIn(max=74.dp),fontSize=12.sp,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                             }
                         }
                     }
                 }
-                val loop=posts.isNotEmpty()&&m.feed("Home").optBoolean("loop")
+                val loop=posts.isNotEmpty()&&m.feed(feed).optBoolean("loop")
                 items(if(loop)Int.MAX_VALUE-2 else posts.size){index->
                     val active by remember{derivedStateOf{
                         val layout=scroll.layoutInfo
@@ -276,16 +292,19 @@ fun label(p:J,key:String):String{
     @Composable fun byline(){
         Row(Modifier.fillMaxWidth().height(54.dp).padding(start=14.dp),verticalAlignment=Alignment.CenterVertically){
             Avatar(m,author);Text(m.name(author),Modifier.padding(9.dp).weight(1f).clickable{m.go("Profile",author)},fontWeight=FontWeight.Bold,color=tint)
+            Text(m.readDate(p.optLong("at"),"d MMM"),fontSize=12.sp,color=if(reel)White else Grey)
             Tap(icons.MoreVert,"More",tint){m.panel("More",p.uid)}
         }
     }
     @Composable fun actions(){
         Tap(if(liked)Icons.Filled.Favorite else icons.FavoriteBorder,"Like",if(liked)Red else tint){m.toggle("like",p.uid)}
-        if(reel)Text(count(p,"likes"),color=tint,fontSize=12.sp)
+        if(reel)Text(count(p,"likes"),Modifier.clickable{m.panel("likes",p.uid)},color=tint,fontSize=12.sp)
         Tap(icons.ChatBubbleOutline,"Comment",tint){m.panel("Comments",p.uid)}
         if(reel)Text(count(p,"comments"),color=tint,fontSize=12.sp)
         Tap(icons.Repeat,"Repost",if(m.edge("repost",p.uid))Blue else tint){m.toggle("repost",p.uid)}
+        if(reel)Text(count(p,"reposts"),Modifier.clickable{m.panel("reposts",p.uid)},color=tint,fontSize=12.sp)
         Tap(icons.Send,"Share",tint){m.panel("Share",p.uid)}
+        if(reel)Text(count(p,"shares"),color=tint,fontSize=12.sp)
     }
     @Composable fun caption(){
         var expanded by remember(p.uid){mutableStateOf(false)}
@@ -293,14 +312,14 @@ fun label(p:J,key:String):String{
         val text=p.s("caption")
         if(text!="")Text(text,Modifier.clickable{expanded=!expanded},color=tint,maxLines=if(expanded)Int.MAX_VALUE else 2,onTextLayout={if(!expanded)overflow=it.hasVisualOverflow})
         if(!expanded&&overflow)Text("more",Modifier.clickable{expanded=true},color=Grey)
-        val mentions=m.rows("profiles").filter{text.contains("@"+it.s("username"),true)}.map{it.uid}
+        val mentions=remember(text,m.data){if("@" !in text)emptyList() else m.rows("profiles").filter{text.contains("@"+it.s("username"),true)}.map{it.uid}}
         if(mentions.isNotEmpty()||p.strings("tags").isNotEmpty())LazyRow{
             items((p.strings("tags")+mentions).distinct()){id->Action("@"+m.name(id)){m.go("Profile",id)}}
         }
     }
     Column{
         if(!reel)byline()
-        Box(if(reel)Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(.88f)){
+        Box(if(reel)Modifier.fillMaxSize() else Modifier.fillMaxWidth().padding(horizontal=16.dp).height(minOf((LocalConfiguration.current.screenHeightDp*.46f).dp,(LocalConfiguration.current.screenWidthDp-32).dp/.88f)).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))){
             HorizontalPager(pages,Modifier.fillMaxSize()){i->
                 val uid=files[i];val video=p.optBoolean("video")
                 val f=m.file(uid)
@@ -316,7 +335,7 @@ fun label(p:J,key:String):String{
                     byline()
                     Column(Modifier.padding(horizontal=16.dp)){caption();Text(label(p,"views"),color=White,fontSize=12.sp)}
                 }
-                Column(Modifier.align(Alignment.BottomEnd).padding(bottom=32.dp,end=5.dp),horizontalAlignment=Alignment.CenterHorizontally){actions()}
+                Column(Modifier.align(Alignment.BottomEnd).padding(bottom=32.dp,end=5.dp).background(Black.copy(.28f),androidx.compose.foundation.shape.RoundedCornerShape(24.dp)),horizontalAlignment=Alignment.CenterHorizontally){actions()}
             }
             if(p.optBoolean("video"))Box(Modifier.align(if(reel)Alignment.TopEnd else Alignment.BottomEnd)){
                 Tap(if(m.muted)icons.VolumeOff else icons.VolumeUp,"Sound",White){m.muted=!m.muted}
@@ -326,7 +345,15 @@ fun label(p:J,key:String):String{
             if(files.size>1)Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Center){repeat(files.size){Spacer(Modifier.padding(3.dp).size(6.dp).background(if(it==pages.currentPage)Blue else Grey,CircleShape))}}
             Row(Modifier.fillMaxWidth().padding(horizontal=4.dp)){actions();Spacer(Modifier.weight(1f));Tap(if(saved)Icons.Filled.Bookmark else icons.BookmarkBorder,"Save"){m.toggle("save",p.uid)}}
             Column(Modifier.padding(horizontal=16.dp,vertical=4.dp)){
-                Text(label(p,"views")+"   "+label(p,"likes"),fontWeight=FontWeight.Bold)
+                val proof=m.people(p.uid,"likes")
+                if(proof.isNotEmpty())Row(Modifier.clickable{m.panel("likes",p.uid)},verticalAlignment=Alignment.CenterVertically){
+                    Row(horizontalArrangement=Arrangement.spacedBy((-6).dp)){for(id in proof.take(3))Avatar(m,id,22)}
+                    Text("  Liked by "+m.name(proof.first())+if(proof.size>1)" and others" else "",fontSize=13.sp)
+                }
+                Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                    for(k in listOf("views","likes","reposts","shares","saves"))if(k in listOf("views","likes")||p.row("metrics").has(k))
+                        Text(label(p,k),Modifier.then(if(k=="likes"||k=="reposts")Modifier.clickable{m.panel(k,p.uid)}else Modifier).padding(vertical=6.dp),fontWeight=FontWeight.SemiBold)
+                }
                 caption()
                 Text(label(p,"comments"),Modifier.clickable{m.panel("Comments",p.uid)}.padding(vertical=6.dp),color=Grey)
                 Text(m.readDate(p.optLong("at")),fontSize=12.sp,color=Grey)

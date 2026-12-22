@@ -80,14 +80,15 @@ private fun schedule(r:J):List<J> = r.list("cues").mapNotNull{c->
                     if(c.uid!=m.direction&&(c.s("op")=="wall"||c.s("op")=="navigate"&&m.remote)){
                         m.direct(if(c.s("op")=="wall")c.put("route","Wall") else c)
                     }
-                    if(c.s("op") in listOf("edge","message","comment","alert")){
+                    val staged=c.list("patch").firstOrNull{it.s("action")=="notify"}?.optJSONObject("alert")
+                    if(staged!=null||c.s("op") in listOf("edge","message","comment","alert")){
                         if(primary&&t-last>=100&&m.screen.name!="Camera"){
                             if(c.s("soundPolicy")!="silent")runCatching{tone?.play()}
                             if(r.optBoolean("haptic")&&c.s("hapticPolicy")!="silent")m.activity.getSystemService(Vibrator::class.java).vibrate(VibrationEffect.createOneShot(45,90))
                             last=t
                         }
                         if(t-lastBanner>=r.optLong("bannerInterval",250)&&!c.optBoolean("noBanner")){
-                            val n=notification(c,m.me,m.storyTime())
+                            val n=staged?:notification(c,m.me,m.storyTime())
                             m.banner=n;lastBanner=t
                             launch{delay(r.optLong("dwell",2200).coerceIn(200,15000));m.banners.remove(n)}
                         }
@@ -121,13 +122,13 @@ private fun notification(c:J,to:String,at:Long):J{
 private fun J.integer(key:String)=s(key).toBigIntegerOrNull()?:BigInteger.ZERO
 private fun display(m:J){
     val n=(if(m.s("mode")=="lock")m.integer("locked") else m.integer("base")+m.integer("actual")+m.integer("scripted")).max(BigInteger.ZERO)
-    val d=if(n>=1000000.toBigInteger())1000000 else 1000
+    val d=if(m.optBoolean("director")&&n>=1000000000.toBigInteger())1000000000 else if(n>=1000000.toBigInteger())1000000 else 1000
     val tenths=n*BigInteger.TEN/d.toBigInteger()
     val result=when{
         m.s("label")!=""->m.s("label")
         m.s("format")=="group"->java.text.NumberFormat.getIntegerInstance(java.util.Locale.US).format(n)
         m.s("format")=="exact"||n<1000.toBigInteger()->n.toString()
-        else->java.math.BigDecimal(tenths,1).stripTrailingZeros().toPlainString()+if(d==1000)"K" else "M"
+        else->java.math.BigDecimal(tenths,1).stripTrailingZeros().toPlainString()+if(d==1000)"K" else if(d==1000000)"M" else "B"
     }
     m.put("display",result)
 }
@@ -171,6 +172,7 @@ private fun project(m:Model,t:Long,cues:List<J>){
         val at=m.storyTime()-if(run.optBoolean("freeze"))0L else t-c.optLong("ms")
         val record=J(c.toString()).put("at",at).put("to",m.me)
         when(c.s("op")){
+            "patch"->projectPatch(m,state,c,at)
             "comment"->{state.getJSONArray("comments").put(record);bump(target,"comments")}
             "message"->state.getJSONArray("messages").put(record)
             "edge"->{
@@ -218,6 +220,81 @@ private fun project(m:Model,t:Long,cues:List<J>){
                     Text(m.name(n.s("author")),fontWeight=FontWeight.Bold)
                     Text(n.s("text").ifBlank{n.s("type").ifBlank{n.s("kind")}},maxLines=2)
                 }
+            }
+        }
+    }
+}
+// A finite disconnected run replays only cues absent from the last acknowledged
+// snapshot. Never add to an already projected frame.
+private fun projectPatch(m:Model,state:J,c:J,at:Long){
+    val view=state.optJSONObject("director")?:J(m.data.row("view").toString()).also{state.put("director",it)}
+    fun putBadge(b:J,n:BigInteger){
+        val cap=b.s("cap").toBigIntegerOrNull()?:99.toBigInteger()
+        val number=obj("mode" to "lock","director" to true,"locked" to n.toString(),"format" to b.s("style"))
+        display(number)
+        b.put("total",n.toString()).put("display",when{
+            n.signum()<=0||b.s("style")=="hidden"->""
+            b.s("style")=="dot"->"●"
+            b.s("style") in listOf("","capped")&&n>cap->"$cap+"
+            else->number.s("display")
+        })
+    }
+    fun bumpBadge(key:String,amount:BigInteger=BigInteger.ONE){
+        val b=view.row("badges").row(key)
+        if(b.s("mode")=="decrement")putBadge(b,b.integer("total")+amount)
+    }
+    fun number(key:String,policy:J?=null,clear:Boolean=false){
+        val x=view.row("numbers").row(key)
+        if(policy==null&&x.s("policy")!="baseline")return
+        if(policy!=null){
+            if(clear)x.put("actual","0")
+            if(policy.has("mode"))x.put("policy",policy.s("mode"))
+            if(policy.has("amount"))x.put("base",policy.s("amount"))
+            for(field in listOf("format","label"))if(policy.has(field))x.put(field,policy.s(field))
+        }else x.put("actual",(x.integer("actual")+BigInteger.ONE).toString())
+        if(x.s("policy")!="baseline")x.put("actual","0")
+        x.put("director",true)
+        display(x)
+        view.row("numbers").put(key,x)
+        val target=(state.list("posts")+state.list("profiles")).find{it.uid==key.substringBefore('/')}
+        if(target!=null)target.row("metrics").put(key.substringAfter('/'),x)
+    }
+    for(e in c.list("patch")){
+        val ref=e.s("ref")
+        val t=view.list("threads").find{it.uid==ref}
+        when(e.s("action")){
+            "notify"->{
+                val n=e.row("alert")
+                if(n.uid==""||view.list("alerts").any{it.uid==n.uid})continue
+                view.getJSONArray("alerts").put(n)
+                if(!n.optBoolean("read"))bumpBadge("activity")
+                val type=n.s("type")
+                if(type in listOf("follow","mutual","request","accepted","suggested"))
+                    view.row("relationships").put(n.s("author"),obj("following" to (type in listOf("mutual","accepted")),"follows" to (type in listOf("mutual","follow"))))
+            }
+            "keyframe"->number(ref,e.row("policy"),e.optBoolean("clear"))
+            "follow"->view.row("relationships").put(ref,view.row("relationships").row(ref).put("following",e.optBoolean("on")))
+            "state"->view.row("states").put(ref,e.optBoolean("on"))
+            "typing"->t?.put("typingUntil",e.optLong("until"))
+            "swap"->view.row("lists").put(ref,e.optJSONArray("rows"))
+            "badge"->{
+                val b=e.row("policy")
+                putBadge(b,b.integer("amount"));view.row("badges").put(ref,b)
+            }
+            "incoming"->if(t!=null){
+                if(t.integer("unread")==BigInteger.ZERO){
+                    val amount=t.s("contribution").toBigIntegerOrNull()?:BigInteger.ONE
+                    if(t.s("tab")=="Requests")bumpBadge("requests",amount)
+                    if(t.s("tab")!="Requests"||view.row("badges").row("main").optBoolean("includeRequests"))bumpBadge("main",amount)
+                }
+                t.put("snippet",e.s("text")).put("at",at).put("unread",(t.integer("unread")+BigInteger.ONE).toString())
+                view.getJSONArray("sent").put(obj("id" to e.uid,"author" to ref,"to" to m.me,"at" to at,"text" to e.s("text")))
+            }
+            "append","reply"->{
+                val parent=if(e.s("action")=="reply")m.world.list("comments").find{it.uid==ref} else null
+                val post=parent?.s("ref")?:ref
+                view.getJSONArray("added").put(obj("id" to e.uid,"ref" to post,"parent" to parent?.uid,"at" to at,"author" to e.s("author").ifEmpty{m.me},"position" to -1,"text" to e.s("text")))
+                number("$post/comments")
             }
         }
     }

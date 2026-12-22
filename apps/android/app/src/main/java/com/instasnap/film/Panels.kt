@@ -85,11 +85,16 @@ import java.io.File
                         }
                     }
                     "Comments"->Comments(m,post)
-                    "Viewers","followers","following"->{
-                        Text(kind,fontWeight=FontWeight.SemiBold)
+                    "Viewers","followers","following","mutuals","group","likes","reposts"->{
+                        Text(if(kind=="group")"People" else kind.replaceFirstChar{it.uppercase()},fontWeight=FontWeight.SemiBold)
                         val following=kind=="following"
-                        val edges=m.rows("edges").filter{it.s("kind")== (if(kind=="Viewers")"storyView" else "follow")&&it.s(if(following)"author" else "ref")==ref}
-                        LazyColumn{items(edges){e->val who=e.s(if(following)"ref" else "author");Contact(m,who){m.go("Profile",who)}}}
+                        val linked=m.people(ref,if(kind=="Viewers")"views" else kind)
+                        val edgeKind=when(kind){"Viewers"->"storyView";"likes"->"like";"reposts"->"repost";"group","mutuals"->"";else->"follow"}
+                        val edges=m.rows("edges").filter{it.s("kind")==edgeKind&&it.s(if(following)"author" else "ref")==ref}
+                        val rel=m.view.row("relationships")
+                        val extras=if(ref==m.me&&kind in listOf("following","followers"))rel.keys().asSequence().filter{rel.row(it).optBoolean(if(following)"following" else "follows")}.toList() else emptyList()
+                        val members=(linked+extras+edges.map{it.s(if(following)"ref" else "author")}).distinct()
+                        LazyColumn{items(members){who->Contact(m,who,m.followLabel(who)){m.go("Profile",who)}}}
                     }
                     "Attachment"->{
                         val asset=m.data.list("assets").find{it.uid==ref}
@@ -102,7 +107,7 @@ import java.io.File
                         Text(kind,fontWeight=FontWeight.Bold)
                         Input(query,"Search"){query=it}
                         LazyColumn(Modifier.heightIn(max=320.dp)){
-                            items(m.rows("profiles").filter{it.uid!=m.me&&it.s("username").contains(query,true)}){p->
+                            items(m.rows("profiles").filter{(kind!="Share"||!m.staged(it.uid))&&it.uid!=m.me&&it.s("username").contains(query,true)}){p->
                                 Contact(m,p.uid,p.s("name"),if(p.uid in people)"✓"else ""){
                                     if(kind=="New message")m.go("Thread",p.uid)
                                     else people=if(p.uid in people)people-p.uid else if(people.size<10)people+p.uid else people
@@ -123,11 +128,23 @@ import java.io.File
 @Composable fun Comments(m:Model,post:J){
     var parent by remember{mutableStateOf("")}
     var follow by remember{mutableStateOf(true)}
-    var expand by remember{mutableStateOf(false)}
+    var expand by remember{mutableStateOf(m.run.optBoolean("expanded"))}
     val list=rememberLazyListState()
-    val comments=m.rows("comments").filter{it.s("ref")==post.uid}.sortedWith(compareBy<J>{
-        if(it.optBoolean("pinned")&&post.s("order")=="pinned")-1 else it.optInt("position")
-    }.thenBy{it.optLong("at")*if(post.s("order")=="newest")-1 else 1})
+    val all=remember(m.data,m.projected,post.uid){m.rows("comments").filter{it.s("ref")==post.uid}.sortedWith(compareBy<J>{
+        if(it.optBoolean("pinned")&&(it.uid.startsWith("comment:")||post.s("order")=="pinned"))-2 else it.optInt("position")
+    }.thenBy{it.optLong("at")*if(post.s("order")=="newest")-1 else 1})}
+    val opened=remember{mutableStateMapOf<String,Int>()}
+    val replies=remember(all){all.filter{it.s("parent")!=""}.groupBy{it.s("parent")}}
+    val comments=if(m.world.uid=="")all else all.filter{it.s("parent")==""}.flatMap{c->listOf(c)+replies[c.uid].orEmpty().take(opened[c.uid]?:0)}
+    LaunchedEffect(m.highlight){
+        val target=all.find{it.uid==m.highlight}
+        if(target!=null){
+            if(target.s("parent")!="")opened[target.s("parent")]=replies[target.s("parent")].orEmpty().indexOf(target)+1
+            withFrameNanos{}
+            val pos=all.filter{it.s("parent")==""}.flatMap{c->listOf(c)+replies[c.uid].orEmpty().take(opened[c.uid]?:0)}.indexOf(target)
+            if(pos>=0)list.scrollToItem(pos)
+        }
+    }
     LaunchedEffect(comments.size,follow){if(m.run.optBoolean("live")&&follow&&comments.isNotEmpty())list.animateScrollToItem(comments.lastIndex)}
     LaunchedEffect(list.isScrollInProgress){if(list.isScrollInProgress&&list.canScrollForward)follow=false}
     Column(Modifier.fillMaxHeight(if(expand).94f else .65f)){
@@ -137,26 +154,32 @@ import java.io.File
         }
         LazyColumn(Modifier.weight(1f),state=list){
             items(comments,key={it.uid}){c->
-                Row(Modifier.fillMaxWidth().animateItem().padding(start=if(c.s("parent")!="")28.dp else 0.dp,top=8.dp)){
+                Row(Modifier.fillMaxWidth().animateItem().background(if(c.uid==m.highlight)androidx.compose.ui.graphics.Color(0xffe6f5f7)else White).padding(start=if(c.s("parent")!="")28.dp else 0.dp,top=8.dp)){
                     Avatar(m,c.s("author"))
                     Column(Modifier.weight(1f).padding(horizontal=10.dp)){
                         Text(m.name(c.s("author"))+"  "+m.readDate(c.optLong("at"),"HH:mm"),fontSize=12.sp,fontWeight=FontWeight.SemiBold)
                         Text(c.s("text"))
                         Row(Modifier.horizontalScroll(rememberScrollState())){
                             if(c.s("parent")=="")Action("Reply",Grey){parent=c.uid}
-                            if(c.s("author")==m.me){
+                            val available=replies[c.uid].orEmpty().size
+                            val shown=opened[c.uid]?:0
+                            if(m.world.uid!=""&&shown<available)Action("View replies ("+c.s("replies").ifEmpty{available.toString()}+")"){opened[c.uid]=shown+20}
+                            if(c.s("author")==m.me&&!c.uid.startsWith("comment:")){
                                 Action("Edit",Grey){m.panel("Edit comment",c.uid)}
                                 Action("Delete",Red){m.act("archive","table" to "comments","ref" to c.uid)}
                             }
                         }
                     }
-                    Tap(icons.FavoriteBorder,"Like comment",if(m.edge("commentLike",c.uid))Red else Grey){m.toggle("commentLike",c.uid)}
+                    Column(horizontalAlignment=Alignment.CenterHorizontally){
+                        Tap(icons.FavoriteBorder,"Like comment",if(m.edge("commentLike",c.uid))Red else Grey){m.toggle("commentLike",c.uid)}
+                        Text(m.view.row("changes").row(c.uid).s("likes").ifEmpty{c.s("likes")},fontSize=12.sp,color=Grey)
+                    }
                 }
             }
         }
         if(!follow&&m.run.optBoolean("live"))Action("New comments"){follow=true}
         if(parent!="")Action("Cancel reply"){parent=""}
-        Composer(m,if(parent=="")"Add a comment…" else "Reply…"){text,_->m.act("comment","ref" to post.uid,"text" to text,"parent" to parent);parent=""}
+        Composer(m,if(parent=="")"Add a comment…" else "Reply…"){text,_->if(parent.startsWith("comment:")){m.perform("reply",parent,text=text);opened[parent]=Int.MAX_VALUE}else m.act("comment","ref" to post.uid,"text" to text,"parent" to parent);parent=""}
     }
 }
 @Composable fun Crew(m:Model){

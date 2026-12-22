@@ -1,6 +1,8 @@
 package com.instasnap.film
 
 import android.Manifest
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
 import android.annotation.SuppressLint
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -110,7 +112,7 @@ fun recover(m:Model){
     }
     Box(Modifier.fillMaxSize().background(Black)){
         if(allowed)AndroidView({preview},Modifier.fillMaxSize())
-        Column(Modifier.fillMaxWidth().padding(12.dp),horizontalAlignment=Alignment.CenterHorizontally){
+        Column(Modifier.fillMaxWidth().background(Black.copy(alpha=.36f)).padding(12.dp),horizontalAlignment=Alignment.CenterHorizontally){
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                 Tap(icons.Close,"Close",White){if(recording==null)m.back()else recording?.stop()}
                 if(recording==null){
@@ -128,7 +130,7 @@ fun recover(m:Model){
             if(error!="")Text(error,color=White)
             if(m.link.dir.usableSpace<2147483648L&&!m.filming)Text("Less than 2 GB free",color=White)
         }
-        Column(Modifier.align(Alignment.BottomCenter).padding(18.dp),horizontalAlignment=Alignment.CenterHorizontally){
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Black.copy(alpha=.38f)).padding(20.dp),horizontalAlignment=Alignment.CenterHorizontally){
             if(recording==null&&m.kind!="Reel")Row{Action("Photo",if(video)Grey else White){video=false};Action("Video",if(video)White else Grey){video=true}}
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.CenterVertically){
                 if(recording==null)Tap(icons.Image,"Gallery",White){gallery.launch(PickVisualMediaRequest(if(m.kind=="Reel")PickVisualMedia.VideoOnly else PickVisualMedia.ImageAndVideo))}
@@ -199,7 +201,7 @@ fun duration(file:File)=runCatching{
                 File(m.link.dir,"draft.json").delete();m.draft.clear();m.pending++;m.go("Profile",m.me,true)
             }
         }
-        Box(Modifier.fillMaxWidth().height(336.dp).background(Black)){
+        Box(Modifier.fillMaxWidth().padding(horizontal=16.dp).height(336.dp).clip(RoundedCornerShape(12.dp)).background(Black)){
             if(video)Movie(m,edit?:source,"review-"+source.name,true,crop=="reel")
             else if(m.draft.size>1){
                 val pages=androidx.compose.foundation.pager.rememberPagerState{m.draft.size}
@@ -238,7 +240,7 @@ fun duration(file:File)=runCatching{
             }
             Input(caption,"Write a caption…"){caption=it}
             Text("Tag people",color=Grey)
-            for(p in m.rows("profiles"))Action((if(p.uid in tags)"✓ " else "")+p.s("username")){
+            for(p in m.rows("profiles").filterNot{it.uid.startsWith("crowd:")})Action((if(p.uid in tags)"✓ " else "")+p.s("username")){
                 tags=if(p.uid in tags)tags-p.uid else if(tags.size<20)tags+p.uid else tags
             }
         }

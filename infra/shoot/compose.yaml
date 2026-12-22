@@ -33,7 +33,7 @@ services:
   api:
     <<: *runtime
     mem_limit: 448m
-    volumes: ["media:/media-store", "./cloud.apk:/crew/cloud.apk:ro"]
+    volumes: ["media:/media-store", "./cloud.apk:/crew/cloud.apk:ro", "./manifest.json:/crew/manifest.json:ro"]
     ports: ["127.0.0.1:8080:8080"]
     command: ["sh","-c","node services/api/migrate.ts && exec node services/api/server.ts"]
     depends_on:

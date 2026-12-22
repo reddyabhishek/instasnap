@@ -28,14 +28,17 @@ import java.io.File
     if(posts.isEmpty())Text("No posts yet",Modifier.padding(24.dp),color=Grey)
     else Column{
         for(row in posts.chunked(3))Row{
-            for(p in row)Photo(m.file(p.strings("assets").first(),"poster"),Modifier.weight(1f).aspectRatio(1f).padding(1.dp).clickable{m.go("Post",p.uid)})
+            for(p in row)Box(Modifier.weight(1f).aspectRatio(1f).padding(1.dp).clickable{m.go("Post",p.uid)}){
+                Photo(m.file(p.strings("assets").first(),"poster"),Modifier.fillMaxSize())
+                if(p.row("metrics").row("likes").has("policy"))Text("♡ "+count(p,"likes"),Modifier.align(Alignment.BottomStart).background(Black.copy(.52f)).padding(4.dp),color=White,fontSize=12.sp)
+            }
             repeat(3-row.size){Spacer(Modifier.weight(1f))}
         }
     }
 }
 @Composable fun Tabs(names:List<String>,tab:String,pick:(String)->Unit){
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())){for(n in names)Action(n,if(tab==n)Ink else Grey){pick(n)}}
-    HorizontalDivider(color=Color(0xffe5e5e5))
+    HorizontalDivider(color=Color(0xffeceef2))
 }
 @Composable fun Contact(m:Model,person:String,sub:String="",right:String="",click:()->Unit){
     Row(Modifier.fillMaxWidth().clickable(onClick=click).padding(horizontal=16.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
@@ -50,7 +53,7 @@ import java.io.File
 @Composable fun Profile(m:Model,id:String){
     val p=m.find("profiles",id)
     val own=m.me==id
-    val mine=m.rows("posts").filter{it.s("author")==id&&it.s("kind")!="Story"}.reversed()
+    val mine=if(p.has("grid"))p.strings("grid").map{m.find("posts",it)}.filter{it.uid!=""} else m.rows("posts").filter{it.s("author")==id&&it.s("kind")!="Story"}.reversed()
     var tab by remember{mutableStateOf("Posts")}
     Column(Modifier.verticalScroll(rememberScrollState())){
         Header(m,p.s("username")){
@@ -65,18 +68,20 @@ import java.io.File
         if(own&&m.failed>0&&!m.filming)Action("Review failed uploads"){m.panel("Retries")}
         Column(Modifier.padding(16.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
-                Avatar(m,id,80){if(own)m.go("Edit")else m.go("Messages")}
-                for(k in listOf("posts","followers","following"))Column(Modifier.clickable{if(k!="posts")m.panel(k,id)else tab="Posts"},horizontalAlignment=Alignment.CenterHorizontally){
-                    Text(if(k=="posts")mine.size.toString()else count(p,k),fontWeight=FontWeight.Bold,fontSize=17.sp)
+                Avatar(m,id,72){if(own)m.go("Edit")else m.go("Thread",id)}
+                for(k in listOf("posts","followers","following"))Column(Modifier.weight(1f).clickable{if(k!="posts")m.panel(k,id)else tab="Posts"},horizontalAlignment=Alignment.CenterHorizontally){
+                    Text(if(k=="posts"&&!p.row("metrics").has(k))mine.size.toString()else count(p,k),fontWeight=FontWeight.Bold,fontSize=17.sp,modifier=Modifier.horizontalScroll(rememberScrollState()))
                     Text(k,fontSize=13.sp)
                 }
             }
             Text(p.s("name"),Modifier.padding(top=12.dp),fontWeight=FontWeight.SemiBold)
             Text(p.s("bio"))
+            val mutual=m.people(id,"mutuals")
+            if(mutual.isNotEmpty())Text("Followed by "+m.name(mutual.first())+" · "+count(p,"mutuals")+" mutuals",Modifier.clickable{m.panel("mutuals",id)}.padding(vertical=8.dp),fontSize=13.sp)
             Row{
                 if(own)Action("Edit profile",Ink){m.go("Edit")}
                 else{
-                    Action(if(m.edge("follow",id))"Following" else "Follow"){m.toggle("follow",id)}
+                    Follow(m,id)
                     Action("Message",Ink){m.go("Thread",id)}
                 }
             }
@@ -112,14 +117,15 @@ import java.io.File
 @Composable fun Search(m:Model){
     var q by remember{mutableStateOf("")}
     var tab by remember{mutableStateOf("Accounts")}
-    val key="recent-"+m.me
-    var recent by remember{mutableStateOf(m.vault.get(key).split('\n').filter{it.isNotBlank()})}
+    val key="recent-"+m.me+if(m.world.uid=="")"" else "-"+m.epoch
+    var recent by remember{mutableStateOf(if(m.world.has("recent"))m.world.strings("recent")else m.vault.get(key).split('\n').filter{it.isNotBlank()})}
     fun store(){m.vault.put(key,(listOf(q)+recent).distinct().take(8).joinToString("\n"))}
     Column(Modifier.verticalScroll(rememberScrollState())){
         Box(Modifier.padding(16.dp)){Input(q,"Search"){q=it}}
         if(q.isBlank()){
             if(recent.isNotEmpty())Action("Clear recent searches"){m.vault.drop(key);recent=emptyList()}
             for(term in recent)Action(term,Ink){q=term}
+            for(who in m.people(m.me,"suggested"))Contact(m,who,m.find("profiles",who).s("name")){m.go("Profile",who)}
             Grid(m,m.ordered("Search"))
         }else{
             Tabs(listOf("Accounts","Tags","Posts"),tab){tab=it}
@@ -131,12 +137,12 @@ import java.io.File
             when(tab){
                 "Accounts"->{
                     if(people.isEmpty())Text("No accounts found",Modifier.padding(16.dp))
-                    for(p in people)Contact(m,p.uid,p.s("name")){store();m.go("Profile",p.uid)}
+                    LazyColumn(Modifier.heightIn(max=640.dp)){items(people,key={it.uid}){p->Contact(m,p.uid,p.s("name")){store();m.go("Profile",p.uid)}}}
                 }
                 "Tags"->{
                     val tags=posts.flatMap{Regex("#[\\p{L}\\p{M}\\p{N}_]+").findAll(it.s("caption")).map{t->t.value}.toList()}.filter{it.contains(q,true)}.distinct()
                     if(tags.isEmpty())Text("No tags found",Modifier.padding(16.dp))
-                    for(t in tags)Action(t){q=t;store();tab="Posts"}
+                    for(t in tags)Action(t+" "+m.world.row("tags").s(t)){q=t;store();tab="Posts"}
                 }
                 else->Grid(m,posts)
             }
@@ -156,7 +162,9 @@ import java.io.File
 @Composable fun Inbox(m:Model){
     val who=m.screen.ref
     val route=m.screen.name
-    val messages=m.rows("messages")
+    val staged=route=="Thread"&&m.staged(who)
+    val thread=m.contact(who)
+    val messages=if(staged)m.threadRows(who)else m.rows("messages")
     var filter by remember{mutableStateOf("All")}
     Column{
         Header(m,if(route=="Thread")m.name(who) else route){
@@ -166,9 +174,9 @@ import java.io.File
         if(route=="Activity"){
             Tabs(listOf("All","Likes","Comments","Follows","Mentions"),filter){filter=it}
             val items=m.rows("alerts").reversed().filter{n->when(filter){
-                "Likes"->n.s("type") in listOf("like","commentLike")
+                "Likes"->n.s("type") in listOf("like","commentLike","groupLikes","storyLike")
                 "Comments"->n.s("type") in listOf("comment","reply")
-                "Follows"->n.s("type")=="follow"
+                "Follows"->n.s("type") in listOf("follow","mutual","request","groupFollows","accepted")
                 "Mentions"->n.s("type")=="mention"
                 else->true
             }}
@@ -176,9 +184,11 @@ import java.io.File
                 if(items.isEmpty())item{End()}
                 itemsIndexed(items){i,n->
                     DateLine(m,items,i)
-                    Contact(m,n.s("author"),n.s("text").ifBlank{n.s("type")},if(n.optBoolean("read"))"" else "●"){m.openAlert(n)}
+                    ActivityRow(m,n)
                 }
             }
+        }else if(m.world.uid!=""&&route in listOf("Messages","Requests")){
+            Conversations(m,messages)
         }else if(route=="Messages"){
             val people=messages.reversed().map{if(it.s("author")==m.me)it.s("to")else it.s("author")}.distinct()
             LazyColumn{
@@ -191,19 +201,27 @@ import java.io.File
         }else{
             val rows=messages.filter{it.s("author")==who||it.s("to")==who}
             val list=rememberLazyListState()
-            val person=m.find("profiles",who)
+            val person=thread?:m.find("profiles",who)
+            if(staged){
+                LaunchedEffect(who,thread?.s("unread")){if((thread?.optLong("unread")?:0)>0)m.perform("read",who)}
+                if(thread?.s("tab")=="Requests")Row{
+                    Action("Accept"){m.perform("accept",who)}
+                    Action("Delete",Red){m.perform("delete",who);m.back()}
+                }
+            }
             if(person.optLong("typingUntil")>m.pulse)Text("Typing…",Modifier.padding(start=16.dp),color=Grey)
+            else if(person.s("lastSeen")!="")Text(person.s("lastSeen"),Modifier.padding(start=16.dp),color=Grey)
             else if(person.optBoolean("online"))Text("Active now",Modifier.padding(start=16.dp),color=Grey)
             LaunchedEffect(rows.size){
                 if(rows.isNotEmpty())list.scrollToItem(rows.lastIndex)
-                if(rows.any{it.s("to")==m.me&&!it.optBoolean("read")})m.act("read","thread" to who)
+                if(!staged&&rows.any{it.s("to")==m.me&&!it.optBoolean("read")})m.act("read","thread" to who)
             }
             LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal=12.dp),state=list){
                 itemsIndexed(rows){i,n->
                     DateLine(m,rows,i)
                     val own=n.s("author")==m.me
                     Row(Modifier.fillMaxWidth().padding(vertical=2.dp),horizontalArrangement=if(own)Arrangement.End else Arrangement.Start){
-                        Column(Modifier.widthIn(max=265.dp).background(if(own)Color(0xff6353ed)else Color(0xffefefef),RoundedCornerShape(19.dp)).padding(12.dp)){
+                        Column(Modifier.widthIn(max=265.dp).background(if(own)Color(0xff237684)else Color(0xfff1f3f6),RoundedCornerShape(19.dp)).padding(12.dp)){
                             if(n.s("ref")!=""){
                                 val post=m.find("posts",n.s("ref"))
                                 if(post.uid!="")Photo(m.file(post.strings("assets").first(),"poster"),Modifier.size(155.dp).clickable{m.go("Post",post.uid)})
@@ -213,10 +231,12 @@ import java.io.File
                             if(n.s("text")!="")Text(n.s("text"),color=if(own)White else Ink)
                         }
                     }
-                    if(own&&i==rows.lastIndex)Text(if(n.optBoolean("read")&&!person.optBoolean("hideSeen"))"Seen" else "Sent",color=Grey,fontSize=12.sp)
+                    if(own&&i==rows.lastIndex)Text(if(staged)person.s("receipt").ifEmpty{"Sent"} else if(n.optBoolean("read")&&!person.optBoolean("hideSeen"))"Seen" else "Sent",color=Grey,fontSize=12.sp)
                 }
             }
-            Composer(m,"Message…",true){text,file->
+            Composer(m,"Message…",!staged){text,file->
+                if(staged)m.perform("send",who,text=text)
+                else
                 if(file==null)m.act("message","to" to who,"text" to text)
                 else m.link.enqueue(obj("op" to "message","epoch" to m.epoch,"to" to who,"text" to text),listOf(file))
             }
@@ -228,7 +248,7 @@ import java.io.File
     if(i==0||date!=m.readDate(items[i-1].optLong("at")))Box(Modifier.fillMaxWidth().padding(14.dp),contentAlignment=Alignment.Center){Text(date,color=Grey,fontSize=12.sp)}
 }
 @Composable fun Story(m:Model){
-    val segments=m.ordered("Stories")
+    val segments=m.ordered("Stories").let{rows->if(rows.any{it.uid==m.screen.ref})rows else listOf(m.find("posts",m.screen.ref)).filter{it.s("kind")=="Story"}}
     var index by remember{mutableIntStateOf(segments.indexOfFirst{it.uid==m.screen.ref}.coerceAtLeast(0))}
     val story=segments.getOrNull(index)?:return
     val asset=story.strings("assets").first()

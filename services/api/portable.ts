@@ -38,7 +38,8 @@ export async function exportBundle(user:Row,take?:string){
     const assets=await q('SELECT id,owner,video,options,versions,sha,size,created,take,epoch,device,status FROM asset WHERE project=$1 AND ($2::uuid IS NULL OR take=$2) ORDER BY id',[user.project,take||null])
     for(const a of assets)check(a.status==='ready','Resolve unfinished asset '+a.id)
     const scenes=take?[]:await q('SELECT * FROM scene WHERE project=$1',[user.project])
-    return {schema:2,kind:take?'take':'project',project:take?undefined:project,assets,takes,scenes}
+    const director=take?[]:await q('SELECT * FROM director_revision WHERE project=$1',[user.project])
+    return {director,schema:2,kind:take?'take':'project',project:take?undefined:project,assets,takes,scenes}
   })
   const pack=tar.pack(),meta=Buffer.from(JSON.stringify(m,clean))
   const files=fileList(m)
@@ -131,6 +132,10 @@ export async function importBundle(user:Row,input:NodeJS.ReadableStream,dry:bool
       const actors=new Set(project.state.profiles.map(a=>a.id))
       for(const a of project.state.profiles)
         await q("INSERT INTO account(id,project,login,secret,role,disabled) VALUES($1,$2,$3,$4,'actor',$5)",[a.id,p.id,a.username.toLowerCase(),token(),!!a.archived])
+      for(const row of m!.director||[]){
+        await q('INSERT INTO director_revision VALUES($1,$2,$3,$4,$5,$6,$7)',[row.id,p.id,row.kind,row.title,row.body,row.created,row.retired])
+        if(row.kind==='pack')await q("INSERT INTO director_name SELECT $1,lower(x->>'username'),x->>'id' FROM jsonb_array_elements($2::jsonb) x ON CONFLICT DO NOTHING",[p.id,JSON.stringify(row.body.people)])
+      }
       for(const scene of scenes)
         await q('INSERT INTO scene VALUES($1,$2,$3,$4,$5,$6)',[scene.id,p.id,scene.title,scene.config,scene.baseline,scene.created])
       for(const t of takes)

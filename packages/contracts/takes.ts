@@ -3,10 +3,10 @@ import type {Row,State} from './core.ts'
 
 export function timeline(s:State,scene:Row){
   const target=get(s.profiles,scene.target)
-  if(scene.route)check(['Home','Reels','Post','Profile','Thread','Messages','Search','Dark','Wall','Review'].includes(scene.route),'Unknown launch screen')
+  if(scene.route)check(['Home','Reels','Post','Profile','Thread','Messages','Search','Dark','Wall','Review','Activity','Story','Requests'].includes(scene.route),'Unknown launch screen')
   if(scene.route==='Review')check(scene.prepared,'Choose prepared media for Review')
   if(scene.route==='Post')get(s.posts,scene.ref)
-  if(scene.route==='Thread')get(s.profiles,scene.ref)
+  if(scene.route==='Thread'&&!scene.world)get(s.profiles,scene.ref)
   if(scene.date!=null)check(Number.isSafeInteger(scene.date)&&Number.isFinite(new Date(scene.date).getTime()),'Invalid story clock')
   for(const [k,min,max] of [['index',0,100000],['seek',0,1800000],['timeout',100,1800000],['bannerInterval',100,15000],['dwell',200,15000]] as const)
     if(scene[k]!=null)check(Number.isInteger(scene[k])&&scene[k]>=min&&scene[k]<=max,'Invalid '+k)
@@ -32,7 +32,11 @@ export function timeline(s:State,scene:Row){
     check(Number.isInteger(c.ms)&&c.ms>=0&&c.ms<=1800000&&(c.ms===prev||c.ms-prev>=100),'Offsets must be ordered and separated by 100 ms or tied')
     prev=c.ms
     check(['time','manual','publish','open','refresh'].includes(c.trigger),'Invalid trigger')
-    check(['edge','comment','message','alert','counter','animate','feed','navigate','wall','presence'].includes(c.op),'Invalid cue')
+    check(['edge','comment','message','alert','counter','animate','feed','navigate','wall','presence','patch'].includes(c.op),'Invalid cue')
+    if(c.op==='patch'){
+      check(scene.world&&Array.isArray(c.patch)&&c.patch.length>0&&c.patch.length<=100,'Bind an atomic patch to a Director revision')
+      c.patch=c.patch.map((e,j)=>({...e,id:e.id||c.id+'-'+j,origin:'cue',at:e.at??scene.date??0}))
+    }
     if(c.trigger==='refresh')check(['Home','Reels','Search','Profile','Post'].includes(c.match),'Choose a refresh surface')
     if(c.trigger==='open')get([...s.posts,...s.profiles],c.match)
     if(c.trigger==='publish')check(scene.upload,'Enable first upload binding')
@@ -97,6 +101,7 @@ export function ready(r:Row,devices:Row[],now:number){
     if(r.manifest)need(d?.manifest===r.manifest.digest,d?.cacheError||'Verify prepared manifest '+r.manifest.digest.slice(0,8))
     need(!d?.blocked,'Device recovery requires reset')
     need(d?.build===1,'Update build')
+    if(r.world)need(d?.director===2&&d?.world===r.world,'Install the Director APK and cache this revision')
     need(d?.free>=2147483648,'Free 2 GB')
     need(d?.uncertainty<=100&&d?.foreground,'Check clock or foreground')
     for(const key of r.permissions||[])need(d?.[key]===true,'Enable '+key)
@@ -144,6 +149,7 @@ export function tick(s:State,r:Row,now:number){
     update(due)
     const at=story(r,now)
     switch(c.op){
+      case 'patch':r.changes.push(...c.patch.map(e=>({...e,at:e.at||at})));break
       case 'feed':{const f=get(s.feeds,ref);s.settings.published[f.name]=ref;break}
       case 'counter':case 'animate':{
         const profile=['followers','following'].includes(c.key)

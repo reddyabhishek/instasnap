@@ -6,6 +6,8 @@ import {mkdtempSync,readFileSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {setTimeout as sleep} from 'node:timers/promises'
+import {generate,comments,inbox} from '../packages/contracts/crowd.ts'
+import {blank} from '../packages/contracts/director.ts'
 const url=process.env.TEST_DATABASE_URL
 test('PostgreSQL, API, FFmpeg and access boundaries',{skip:!url,timeout:120000},async t=>{
  const dbUrl=new URL(url!)
@@ -13,6 +15,7 @@ test('PostgreSQL, API, FFmpeg and access boundaries',{skip:!url,timeout:120000},
  const dir=mkdtempSync(join(tmpdir(),'film-test-')),login='test'+randomUUID(),password=randomBytes(16).toString('hex')
  const env={...process.env,DATABASE_URL:url,MEDIA_DIR:dir,PORT:'18189',ORIGIN:'http://localhost:18189',MEDIA_BUCKET:'',GOOGLE_APPLICATION_CREDENTIALS:''}
  execFileSync(process.execPath,['services/api/migrate.ts','owner',login],{env,input:password})
+ execFileSync(process.execPath,['services/api/director-smoke.ts'],{env})
  const children=['api/server','worker/jobs','worker/clock'].map(name=>spawn(process.execPath,['services/'+name+'.ts'],{env,stdio:'inherit'}))
  t.after(()=>{for(const p of children)p.kill()})
  const root='http://127.0.0.1:18189/api/v1'
@@ -89,7 +92,51 @@ test('PostgreSQL, API, FFmpeg and access boundaries',{skip:!url,timeout:120000},
  assert.equal(done.run.phase,'Completed');assert.equal(done.state.comments.length,3)
  assert.deepEqual(done.state.comments.map(c=>c.id),done.run.cues.map(c=>c.id))
  await control('stop')
- await call('/admin/actions',{op:'revoke',id:device.id,epoch:run.epoch+1,expected_revision:(await call('/admin/sync')).revision})
+ const mutate=async(b:any)=>{const d=await call('/admin/sync');return call('/admin/actions',{...b,epoch:d.epoch,expected_revision:d.revision})}
+ await mutate({op:'directorFlag',enabled:true})
+ const people=generate({seed:'test'})
+ const pack=await mutate({op:'savePack',title:'Pack',pack:{people}})
+ const ref=people[0].id,at=Date.now(),draft=blank()
+ draft.comments=comments(people,post.id,{seed:'sample',at})
+ draft.metrics[post.id+'/comments']={mode:'fixed',amount:'15000'}
+ draft.lists[post.id+'/likes']=people.map(p=>p.id)
+ draft.metrics[post.id+'/likes']={mode:'baseline',amount:'5000000'}
+ draft.threads=inbox(people,{seed:'sample',at})
+ draft.badges.main={mode:'decrement',amount:'247'}
+ draft.alerts=[{id:'first',type:'follow',author:ref,at}]
+ const published=await mutate({op:'publishWorld',pack:pack.id,draft,title:'Director',config:{target:id,devices:[device.id],primary:device.id,route:'Post',ref:post.id,cues:[]}})
+ const take=await mutate({op:'prepare',id:published.id})
+ const sync=()=>call('/sync?world='+published.world,undefined,200,actor)
+ const snap=await call('/sync',undefined,200,actor)
+ assert.equal(snap.world.comments.length,60)
+ assert.equal((await sync()).world,undefined)
+ assert.equal(snap.state.posts[0].metrics.comments.display,'15K')
+ await call('/actions',{op:'publishWorld',epoch:take.epoch},403,actor)
+ const path='/director/list?world='+published.world+'&epoch='+take.epoch+'&list='+post.id+'/likes'
+ const seen=new Set()
+ let after=''
+ do{
+   const res=await call(path+(after?'&after='+encodeURIComponent(after):''),undefined,200,actor)
+   for(const row of res.items)seen.add(row)
+   after=res.next
+ }while(after)
+ assert.equal(seen.size,200)
+ const perform=(action:string,ref:string,key:string=randomUUID())=>call('/actions',{op:'perform',action,ref,on:true,text:'Hello',take:take.id,world:published.world,epoch:take.epoch},200,actor,key)
+ await perform('follow',ref);await perform('read',draft.threads[0].id)
+ const send=randomUUID()
+ await perform('send',ref,send);await perform('send',ref,send)
+ const fresh=await sync()
+ assert.equal(fresh.view.relationships[ref].following,true)
+ assert.equal(fresh.view.sent.length,1)
+ assert.equal(fresh.view.badges.main.total,'246')
+ assert.equal(fresh.state.messages.length,0)
+ await mutate({op:'reset'})
+ assert.equal((await sync()).view.relationships[ref].following,false)
+ assert.equal((await sync()).view.badges.main.total,'247')
+ await call(path,undefined,409,actor)
+ await call('/actions',{op:'perform',action:'send',ref,epoch:take.epoch},409,actor)
+ await mutate({op:'control',cmd:'stop',take:(await call('/admin/sync')).run.id})
+ await call('/admin/actions',{op:'revoke',id:device.id,epoch:(await call('/admin/sync')).epoch,expected_revision:(await call('/admin/sync')).revision})
  await call('/sync',undefined,401,actor)
  writeFileSync(join(dir,'ok'),'ok')
 })
