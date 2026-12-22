@@ -4,7 +4,7 @@ umask 077
 [[ ${GITHUB_SHA:?} =~ ^[a-f0-9]{40}$ ]]
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 dir=$(mktemp -d -p "${RUNNER_TEMP:?}")
-cp infra/activate infra/shoot/{Caddyfile,compose.yaml,backup.py,monitor.py} "$dir/"
+cp infra/activate infra/shoot/{Caddyfile,compose.yaml,backup.py,monitor.py,image-config.py} "$dir/"
 chmod 700 "$dir/activate"
 cp apps/android/app/build/outputs/apk/cloud/release/app-cloud-release.apk "$dir/cloud.apk"
 tar -cf "$dir/migrations.tar" services/api/migrations
@@ -15,7 +15,7 @@ docker save "$image" | gzip -1 >"$dir/image.tar.gz"
 read -r code version <"$RUNNER_TEMP/version"
 cd "$dir"
 printf '%s\n' "$GITHUB_SHA" >revision
-docker image inspect "$image" -f '{{.Id}}' >image-id
+python3 image-config.py <image.tar.gz >image-id
 printf '{"sha":"%s","image":"%s","versionCode":%s,"versionName":"%s","api":1,"schema":1}\n' "$GITHUB_SHA" "$(cat image-id)" "$code" "$version" >manifest.json
 sha256sum ./* >SHA256SUMS
 tar -cf "$RUNNER_TEMP/release.tar" ./
