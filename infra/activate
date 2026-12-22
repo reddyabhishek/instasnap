@@ -89,6 +89,7 @@ ln -sfn "$dir" current.new
 mv -Tf current.new current
 trap - EXIT
 echo '* * * * * root cd /opt/instasnap && /usr/bin/flock -n /run/instasnap.lock ./current/activate backup >>/var/log/instasnap-backup.log 2>&1' >/etc/cron.d/instasnap
+echo '*/5 * * * * root cd /opt/instasnap && /usr/bin/python3 ./current/monitor.py >>/var/log/instasnap-monitor.log 2>&1' >>/etc/cron.d/instasnap
 chmod 644 /etc/cron.d/instasnap
 if [[ $old == /opt/instasnap/tmp.* && $old != "$current" && $old != "$dir" ]]; then
   retired=$(cat "$old/revision")

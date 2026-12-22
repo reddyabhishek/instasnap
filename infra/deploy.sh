@@ -4,7 +4,7 @@ umask 077
 [[ ${GITHUB_SHA:?} =~ ^[a-f0-9]{40}$ ]]
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 dir=$(mktemp -d -p "${RUNNER_TEMP:?}")
-cp infra/activate infra/shoot/{Caddyfile,compose.yaml,backup.py} "$dir/"
+cp infra/activate infra/shoot/{Caddyfile,compose.yaml,backup.py,monitor.py} "$dir/"
 chmod 700 "$dir/activate"
 cp apps/android/app/build/outputs/apk/cloud/release/app-cloud-release.apk "$dir/cloud.apk"
 tar -cf "$dir/migrations.tar" services/api/migrations

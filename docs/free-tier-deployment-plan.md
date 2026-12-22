@@ -1,6 +1,6 @@
 # Manual shoot release · 22 December 2026
 
-Use **Build APK and deploy** from Actions on main. Only deploy builds a new version. The GitHub shoot environment permits main only, with manual dispatch and no additional reviewer. The protected branch requires eligible checks. Pull requests get no production secrets. Keep actions pinned to reviewed commits. Recheck action provenance and the dependency locks when upgrading. The shoot environment stores ANDROID_KEYSTORE_BASE64, ANDROID_KEY_PASSWORD, AWS_PROJECT, SHOOT_INSTANCE and SHOOT_HOST. Never upload a release to the public repository. The owner login is separate from GitHub. Keep the signing identity, local Terraform state and backup identity on encrypted crew storage with a second offline copy.
+Use **Build APK and deploy** from Actions on main. Only deploy builds a new version. The GitHub shoot environment permits main only, with manual dispatch and no additional reviewer. The protected branch requires eligible checks. Pull requests get no production secrets. Keep actions pinned to reviewed commits. Recheck action provenance and the dependency locks when upgrading. The shoot environment stores ANDROID_KEYSTORE_BASE64, ANDROID_KEY_PASSWORD, AWS_PROJECT, SHOOT_INSTANCE, SHOOT_ASSOCIATION and SHOOT_HOST. Never upload a release to the public repository. The owner login is separate from GitHub. Keep the signing identity, local Terraform state and backup identity on encrypted crew storage with a second offline copy.
 
 ## Small shoot scope
 
@@ -16,6 +16,8 @@ The selected Region is Mumbai. The Free plan and empty starting inventory were c
 |Local logs, standard GitHub public-repo runners, IAM OIDC and standard Systems Manager commands|No paid runner, NAT gateway, managed database, registry or log ingestion|Rotate logs, retain neutral CI artifacts one day|
 
 Use scripts/cost-model.py. At 120 hours the estimate is $9.28 against shared credits before excess transfer. This is a forecast. Storage includes versions and transient bundles. The app limits new original assets to 2 GiB and checks disk headroom. Export to local storage before reaching that limit. The original heavy workload below still requires the local set. Cloud and local data are separate. Staging uses isolated Compose in CI. Physical phone and recovery time objectives require a crew rehearsal.
+
+The host checks disk, backup freshness, readiness and media queues every five minutes, sending at most one SNS alert per hour. Confirm the email subscription separately. At 720 alerts per month this fits the initial 1,000 included email deliveries if no other usage consumes the allowance. A stopped or unreachable host cannot notify. Systems Manager maintains the age tool. When direct delivery is unavailable, the deployment role can activate only the fixed association. The host accepts a recent single-use request and reports the terminal result and revision back through the private bucket.
 
 ## Operation and recovery
 

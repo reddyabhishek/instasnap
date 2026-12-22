@@ -15,14 +15,14 @@ for name in files:
         raise SystemExit('Check credential in '+name)
     if name.startswith('.github/workflows/'):
         assert b'pull_request_target' not in data
-        if name.endswith('/release.yml'):
-            assert all(k in data for k in [b'workflow_call:', b'environment: shoot', b"== 'refs/heads/main'", b"== 'workflow_dispatch'", b'if: always()'])
-            assert set(re.findall(rb'secrets\.(\w+)',data)) == {b'ANDROID_KEYSTORE_BASE64', b'ANDROID_KEY_PASSWORD', b'SHOOT_HOST', b'SHOOT_INSTANCE', b'AWS_PROJECT'}
+        if name.endswith('/deploy.yml'):
+            assert all(k in data for k in [b'workflow_dispatch:', b'environment: shoot', b"== 'refs/heads/main'", b'if: always()'])
+            assert set(re.findall(rb'secrets\.(\w+)',data)) == {b'ANDROID_KEYSTORE_BASE64', b'ANDROID_KEY_PASSWORD', b'SHOOT_HOST', b'SHOOT_ASSOCIATION', b'SHOOT_INSTANCE', b'AWS_PROJECT'}
         else:
             assert b'secrets.' not in data
         if name.endswith('/deploy.yml'):
             assert b'workflow_dispatch:' in data and b'pull_request' not in data and b'push:' not in data
-        elif not name.endswith('/release.yml'):
+        else:
             assert b'id-token: write' not in data
         for action in re.findall(rb'uses: (\S+)', data):
             assert action.startswith(b'./') or re.fullmatch(rb'[\w/-]+@[a-f0-9]{40}',action)

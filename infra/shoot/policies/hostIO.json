@@ -14,6 +14,21 @@
         "s3:GetObject"
       ],
       "Resource": "arn:aws:s3:::BUCKET/backups/*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "sns:Publish",
+      "Resource": "arn:aws:sns:ap-south-1:PROJECT:InstaSnapOperations"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::BUCKET/control/request.json"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::BUCKET/control/result.json"
     }
   ],
   "Version": "2012-10-17"

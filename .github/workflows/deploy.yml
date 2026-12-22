@@ -14,19 +14,93 @@ concurrency:
   group: production
   cancel-in-progress: false
 jobs:
+  preflight:
+    if: github.ref == 'refs/heads/main' && github.repository == 'reddyabhishek/instasnap'
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-24.04
+    environment: shoot
+    timeout-minutes: 42
+    env:
+      MODE: ${{ inputs.operation }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - name: Verify identity and Free plan
+        env: &settings
+          SHOOT_ASSOCIATION: ${{ secrets.SHOOT_ASSOCIATION }}
+          AWS_PROJECT: ${{ secrets.AWS_PROJECT }}
+          SHOOT_INSTANCE: ${{ secrets.SHOOT_INSTANCE }}
+          SHOOT_HOST: ${{ secrets.SHOOT_HOST }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/aws"
+          "$RUNNER_TEMP/aws/bin/pip" install --quiet boto3==1.42.70
+          "$RUNNER_TEMP/aws/bin/python" infra/shoot/publish.py check
   verify:
     if: github.repository == 'reddyabhishek/instasnap' && github.ref == 'refs/heads/main' && inputs.operation == 'deploy'
-    uses: ./.github/workflows/ci.yml
+    uses: ./.github/workflows/release.yml
   release:
-    needs: verify
+    needs: [verify, preflight]
     if: >-
-      always() && !cancelled() && github.repository == 'reddyabhishek/instasnap' &&
+      always() && !cancelled() && needs.preflight.result == 'success' && github.repository == 'reddyabhishek/instasnap' &&
       github.ref == 'refs/heads/main' &&
       ((inputs.operation == 'deploy' && needs.verify.result == 'success') ||
       inputs.operation == 'resume' || inputs.operation == 'stop')
     permissions:
       contents: read
       id-token: write
-    uses: ./.github/workflows/release.yml
-    with:
-      operation: ${{ inputs.operation }}
+    runs-on: ubuntu-24.04
+    environment: shoot
+    timeout-minutes: 42
+    env:
+      MODE: ${{ inputs.operation }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - name: Verify identity and Free plan
+        env: *settings
+        run: |
+          python3 -m venv "$RUNNER_TEMP/aws"
+          "$RUNNER_TEMP/aws/bin/pip" install --quiet boto3==1.42.70
+          "$RUNNER_TEMP/aws/bin/python" infra/shoot/publish.py check
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: inputs.operation == 'deploy'
+        with: {node-version-file: .nvmrc, package-manager-cache: false}
+      - name: Check out the Android SDK and build server
+        if: inputs.operation == 'deploy'
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          bash scripts/ci-sdk
+          sudo apt-get update && sudo apt-get install -y ffmpeg age
+          docker build --build-arg REVISION="$GITHUB_SHA" -t "instasnap:$GITHUB_SHA" .
+          bash scripts/cert localhost
+          CHECK_IMAGE="instasnap:$GITHUB_SHA" bash scripts/recovery-check
+      - name: Sign and verify the phone build
+        if: inputs.operation == 'deploy'
+        env:
+          KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export SIGNING_DIR="$RUNNER_TEMP/film" JAVA_HOME="$JAVA_HOME_21_X64"
+          mkdir "$SIGNING_DIR"
+          printf '%s' "$KEY" | base64 -d > "$SIGNING_DIR/film.p12"
+          printf '%s' "$PASSWORD" > "$SIGNING_DIR/password"
+          unset KEY PASSWORD
+          export VERSION_CODE="$(date -u +%s)" VERSION_NAME="2.0.$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
+          bash scripts/android --no-daemon assembleCloudRelease
+          apk=apps/android/app/build/outputs/apk/cloud/release/app-cloud-release.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/signer"
+          grep -Fxq 'Signer #1 certificate SHA-256 digest: acd01061dcaa9bb08f182d4d0823bc037b535046fe42a4e0ec0ecb5eb73efadb' "$RUNNER_TEMP/signer"
+          printf '%s %s\n' "$VERSION_CODE" "$VERSION_NAME" > "$RUNNER_TEMP/version"
+      - name: Remove signing files
+        if: always()
+        run: rm -f "$RUNNER_TEMP/film/film.p12" "$RUNNER_TEMP/film/password"
+      - name: Package tested image and APK
+        if: inputs.operation == 'deploy'
+        run: bash infra/deploy.sh
+      - name: Operate server and verify result
+        env: *settings
+        run: '"$RUNNER_TEMP/aws/bin/python" infra/shoot/publish.py run'

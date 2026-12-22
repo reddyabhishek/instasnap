@@ -1,0 +1,38 @@
+#!/bin/sh
+set -eu
+cd /opt/instasnap
+exec python3 - <<'PY'
+import boto3
+from botocore.exceptions import ClientError
+import json
+from pathlib import Path
+import re
+import subprocess
+import time
+
+bucket = Path("bucket").read_text().strip()
+s3 = boto3.client("s3", region_name="ap-south-1")
+try:
+    response = s3.get_object(Bucket=bucket, Key="control/request.json")
+except ClientError as e:
+    if e.response["Error"]["Code"] in ("AccessDenied","NoSuchKey"):
+        raise SystemExit()
+    raise
+if time.time()-response["LastModified"].timestamp()>600:
+    raise SystemExit()
+command=json.load(response["Body"])
+op,nonce=command["operation"],command["nonce"]
+if not re.fullmatch(r"[0-9a-f]{64}|stop|resume",op) or not re.fullmatch(r"[a-f0-9]{32}",nonce):
+    raise ValueError("Invalid operation")
+record=Path("request-"+nonce)
+if record.exists():
+    raise SystemExit()
+record.touch(exist_ok=False)
+result=subprocess.run(["/opt/instasnap/receive",op],stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+record.write_bytes(result.stdout[-8192:])
+active=next((line[7:] for line in result.stdout.decode(errors="replace").splitlines()
+             if re.fullmatch(r"ACTIVE [a-f0-9]{40}",line)),"")
+status=dict(nonce=nonce,exit=result.returncode,revision=active)
+s3.put_object(Bucket=bucket,Key="control/result.json",Body=json.dumps(status).encode())
+raise SystemExit(result.returncode)
+PY

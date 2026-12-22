@@ -59,7 +59,7 @@ resource "aws_iam_role_policy_attachment" "ssm" {
 resource "aws_iam_role_policy" "storage" {
   name   = "InstaSnapStorage"
   role   = aws_iam_role.host.name
-  policy = replace(file("${local.policy_dir}/hostIO.json"), "BUCKET", local.bucket)
+  policy = replace(replace(file("${local.policy_dir}/hostIO.json"), "BUCKET", local.bucket), "PROJECT", var.project_number)
 }
 resource "aws_iam_instance_profile" "host" {
   name = "InstaSnapHost"
@@ -83,7 +83,7 @@ resource "aws_iam_role_policy" "publish" {
 resource "aws_iam_role_policy" "deploy" {
   name   = "ReleaseCommand"
   role   = aws_iam_role.pipeline["deploy"].name
-  policy = replace(replace(file("${local.policy_dir}/deploy.json"), "PROJECT", var.project_number), "INSTANCE", aws_instance.shoot.id)
+  policy = replace(replace(replace(replace(file("${local.policy_dir}/deploy.json"), "PROJECT", var.project_number), "INSTANCE", aws_instance.shoot.id), "BUCKET", local.bucket), "ASSOC", aws_ssm_association.dispatch.association_id)
 }
 resource "aws_security_group" "https" {
   name        = "instasnap-shoot-web"
@@ -163,3 +163,32 @@ resource "aws_ssm_document" "release" {
   })
 }
 output "server_id" { value = aws_instance.shoot.id }
+
+resource "aws_sns_topic" "operations" {
+  name              = "InstaSnapOperations"
+  kms_master_key_id = "alias/aws/sns"
+}
+
+resource "aws_ssm_association" "prepare" {
+  name             = "AWS-RunShellScript"
+  association_name = "InstaSnapBackupTools"
+  targets {
+    key    = "InstanceIds"
+    values = [aws_instance.shoot.id]
+  }
+  parameters                       = { commands = file("${path.module}/shoot/prepare-host") }
+  wait_for_success_timeout_seconds = 180
+}
+
+resource "aws_ssm_association" "dispatch" {
+  depends_on       = [aws_ssm_association.prepare, aws_iam_role_policy.storage]
+  name             = "AWS-RunShellScript"
+  association_name = "InstaSnapDispatch"
+  targets {
+    key    = "InstanceIds"
+    values = [aws_instance.shoot.id]
+  }
+  parameters                       = { commands = file("${path.module}/shoot/dispatch") }
+  wait_for_success_timeout_seconds = 180
+}
+output "dispatch" { value = aws_ssm_association.dispatch.association_id }
