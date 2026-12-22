@@ -153,6 +153,7 @@ function Manager({page,d,save,msg,load}:any){
     }catch(e){msg(String(e))}
   }
   return <>{d.role==='owner'&&<section><h2>Portable project</h2>
+  <a href="/api/v1/admin/release/cloud" download>Download Android APK</a>
   <p>Stop the take and finish all uploads before export. Restore to an empty server, set new actor passwords and pair devices again.</p>
   <a href="/api/v1/admin/bundle" download>Download project with originals and derivatives</a>
   <label>Project archive<input type="file" accept=".tar" onChange={e=>set({bundle:e.target.files?.[0],importId:id()})}/></label>

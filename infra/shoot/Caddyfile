@@ -1,0 +1,4 @@
+{$SHOOT_HOST} {
+ header X-Robots-Tag "noindex, nofollow"
+ reverse_proxy api:8080
+}

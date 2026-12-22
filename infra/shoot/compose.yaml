@@ -1,0 +1,74 @@
+name: instasnap-shoot
+x-runtime: &runtime
+  image: ${APP_IMAGE:?}
+  logging: &logs
+    driver: local
+    options: {max-size: "10m", max-file: "3"}
+  restart: unless-stopped
+  init: true
+  environment:
+    DATABASE_URL: postgres://film:${POSTGRES_PASSWORD:?missing database password}@db:5432/film
+    ORIGIN: https://${SHOOT_HOST:?}
+    MEDIA_BUCKET: ""
+    SHOOT_LIMIT: "2147483648"
+    AWS_REGION: ap-south-1
+  volumes: ["media:/media-store"]
+  security_opt: ["no-new-privileges:true"]
+services:
+  db:
+    mem_limit: 256m
+    logging: *logs
+    image: postgres:17.8-bookworm
+    environment:
+      POSTGRES_USER: film
+      POSTGRES_DB: film
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    restart: unless-stopped
+    volumes: ["data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U film"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  api:
+    <<: *runtime
+    mem_limit: 448m
+    volumes: ["media:/media-store", "./cloud.apk:/crew/cloud.apk:ro"]
+    ports: ["127.0.0.1:8080:8080"]
+    command: ["sh","-c","node services/api/migrate.ts && exec node services/api/server.ts"]
+    depends_on:
+      db: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://localhost:8080/api/v1/health').then(r=>process.exit(+!r.ok))"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+  media:
+    <<: *runtime
+    command: ["node","services/worker/jobs.ts"]
+    cpus: 1.0
+    mem_limit: 640m
+    depends_on:
+      api: { condition: service_healthy }
+  scheduler:
+    mem_limit: 192m
+    <<: *runtime
+    command: ["node","services/worker/clock.ts"]
+    depends_on:
+      api: { condition: service_healthy }
+  caddy:
+    logging: *logs
+    image: caddy:2.10.2-alpine
+    mem_limit: 80m
+    restart: unless-stopped
+    environment:
+      SHOOT_HOST: ${SHOOT_HOST:?}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - tls:/data
+    depends_on: [api]
+volumes:
+  data: {}
+  media: {}
+  tls: {}

@@ -1,0 +1,43 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+install -d -m 700 /opt/instasnap
+cd /opt/instasnap
+printf '%s\n' '${bucket}' >bucket
+printf '%s\n' '${hostname}' >hostname
+printf '%s\n' '${verifier}' >owner-verifier
+printf '%s\n' '${recipient}' >backup-recipient
+echo "POSTGRES_PASSWORD=$(openssl rand -hex 32)" >db.env
+export DEBIAN_FRONTEND=noninteractive
+for attempt in {1..5}; do
+  if apt-get -o Acquire::Retries=3 update && apt-get -o Acquire::Retries=3 install -y docker.io docker-compose-v2 python3-boto3 age; then break; fi
+  sleep 10
+done
+systemctl enable --now docker
+docker compose version
+python3 -c 'import boto3'
+age --version
+cat >receive <<'RUN'
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd /opt/instasnap
+exec 9>/run/instasnap.lock
+flock -n 9
+case "$1" in
+  stop|resume) exec ./current/activate "$1";;
+esac
+[[ $1 =~ ^[a-f0-9]{64}$ ]]
+dir=$(mktemp -d -p /opt/instasnap)
+trap 'rm -f "$dir/bundle.tar"' EXIT
+python3 - "$1" "$dir/bundle.tar" <<'PY'
+import boto3,sys
+s=boto3.client('s3',region_name='ap-south-1')
+s.download_file(open('bucket').read().strip(),'releases/'+sys.argv[1]+'.tar',sys.argv[2])
+PY
+echo "$1  $dir/bundle.tar" | sha256sum -c - >/dev/null
+tar -xf "$dir/bundle.tar" --no-same-owner -C "$dir"
+"$dir/activate" deploy
+RUN
+chmod 700 receive
+touch ready

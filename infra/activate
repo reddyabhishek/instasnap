@@ -1,4 +1,99 @@
 #!/bin/bash
-set -eu
-echo 'Cloud activation unavailable. No authorized host.' >&2
-exit 78
+# Called with the host lock held by receive or the scheduled backup task.
+set -euo pipefail
+umask 077
+cd /opt/instasnap
+dir=$(dirname "$(realpath "$0")")
+export SHOOT_HOST="$(cat hostname)"
+current=$(realpath -e current 2>/dev/null || true)
+use_release(){
+  dir=$1
+  export APP_IMAGE="instasnap:$(cat "$dir/revision")"
+}
+compose(){ docker compose -p instasnap-shoot --env-file "$PWD/db.env" -f "$dir/compose.yaml" "$@"; }
+query(){ compose exec -T db psql -XAtq -v ON_ERROR_STOP=1 -U film -d film -c "$1"; }
+idle(){
+  test ! -e shoot.lock && test "$(query "SELECT NOT EXISTS(SELECT FROM project WHERE run IS NOT NULL) AND NOT EXISTS(SELECT FROM asset WHERE status IN ('queued','processing'))")" = t
+}
+backup(){
+  python3 "$dir/backup.py" "$(compose ps -q db)" "$(docker volume inspect instasnap-shoot_media --format '{{.Mountpoint}}')" "$dir"
+}
+healthy(){
+  test "$(docker inspect "$(compose ps -q api)" --format '{{.Image}}')" = "$(cat "$dir/image-id")" || return 1
+  for _ in {1..45}; do
+    if curl --max-time 5 --resolve "$SHOOT_HOST:443:127.0.0.1" -fs "https://$SHOOT_HOST/api/v1/ready" >/dev/null; then
+      echo "ACTIVE $(cat "$dir/revision")"
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
+restore(){
+  if [[ -n "$current" ]]; then
+    use_release "$current"
+    compose up -d --no-build --wait && healthy || echo "Inspect previous release"
+  fi
+}
+use_release "$dir"
+case "$1" in
+  backup)
+    latest=$(query "SELECT coalesce(max(epoch),0) FROM take")
+    if [[ -f saved-take && $(cat saved-take) == "$latest" && -n $(find saved-take -mmin -55) ]]; then exit 0; fi
+    backup
+    echo "$latest" >saved-take
+    exit 0;;
+  resume)
+    compose up -d --no-build --wait
+    healthy
+    exit 0;;
+  deploy)
+    (cd "$dir"; sha256sum -c SHA256SUMS --quiet)
+    chmod 644 "$dir/cloud.apk" "$dir/Caddyfile"
+    docker load -i "$dir/image.tar.gz"
+    test "$(docker image inspect "$APP_IMAGE" -f '{{.Id}}')" = "$(cat "$dir/image-id")"
+    rm -f "$dir/image.tar.gz"
+    compose pull --policy missing db caddy
+    ;;
+  stop) test -n "$current";;
+  *) exit 64;;
+esac
+next=$dir
+if [[ -n "$current" ]]; then
+  use_release "$current"
+  idle || { echo "Shoot lock, active take or queued work"; exit 1; }
+  trap restore EXIT
+  compose stop caddy
+  idle
+  backup
+  if [[ $1 = stop ]]; then
+    systemd-run --on-active=30s /usr/sbin/shutdown -h now
+    trap - EXIT
+    exit 0
+  fi
+fi
+use_release "$next"
+compose up -d --no-build --wait db api media scheduler
+compose exec -T api node --input-type=module -e '
+import {db} from "./services/api/db.ts"
+import {readFileSync} from "node:fs"
+const secret=readFileSync(0,"utf8").trim()
+await db.query("INSERT INTO account(project,login,secret,role) SELECT id,$1,$2,$1 FROM project WHERE NOT EXISTS(SELECT FROM account WHERE role=$1)",["owner",secret])
+await db.end()' <owner-verifier
+compose up -d --no-build --wait caddy
+healthy
+if [[ -z "$current" ]]; then backup; fi
+old=$(realpath -e previous 2>/dev/null || true)
+if [[ -n "$current" ]]; then ln -sfn "$current" previous; fi
+ln -sfn "$dir" current.new
+mv -Tf current.new current
+trap - EXIT
+echo '* * * * * root cd /opt/instasnap && /usr/bin/flock -n /run/instasnap.lock ./current/activate backup >>/var/log/instasnap-backup.log 2>&1' >/etc/cron.d/instasnap
+chmod 644 /etc/cron.d/instasnap
+if [[ $old == /opt/instasnap/tmp.* && $old != "$current" && $old != "$dir" ]]; then
+  retired=$(cat "$old/revision")
+  if [[ "$retired" != "$(cat "$current/revision")" && "$retired" != "$(cat "$dir/revision")" ]]; then
+    docker image rm "instasnap:$retired" || true
+  fi
+  rm -rf -- "$old"
+fi

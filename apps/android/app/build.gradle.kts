@@ -12,7 +12,7 @@ android {
         minSdk = 29
         targetSdk = 37
         versionCode = providers.environmentVariable("VERSION_CODE").orElse("2").get().toInt()
-        versionName = "1.0.${versionCode!! - 1}"
+        versionName = providers.environmentVariable("VERSION_NAME").orElse("1.0.${versionCode!! - 1}").get()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {

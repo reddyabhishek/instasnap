@@ -8,7 +8,7 @@ import {check,empty,Problem,value} from '../../packages/contracts/core.ts'
 import type {Row} from '../../packages/contracts/core.ts'
 import {timeline} from '../../packages/contracts/takes.ts'
 import {persist,sha,token,transaction} from './db.ts'
-import {hashFile,pathFor,root,version,versionStream} from './media.ts'
+import {capacity,hashFile,pathFor,root,version,versionStream} from './media.ts'
 
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/
 const kinds=['source','poster','small','play','fallback']
@@ -103,6 +103,11 @@ export async function importBundle(user:Row,input:NodeJS.ReadableStream,dry:bool
         check(sha(bytes)===digest,'Manifest checksum mismatch')
         m=JSON.parse(bytes.toString(),clean) as Row
         files=fileList(m);validate(m)
+        if(process.env.SHOOT_LIMIT){
+          const bytes=m.assets.reduce((n:number,a:Row)=>n+Number(a.size),0)
+          check(bytes<=Number(process.env.SHOOT_LIMIT),'Use local set for this project',507)
+          await capacity([...files.values()].reduce((n,v)=>n+v.size,0))
+        }
       }else{
         const v=files.get(name)
         check(v&&v.size===size,'Unknown, repeated or truncated file '+name)

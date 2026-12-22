@@ -2,6 +2,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="/opt/homebrew/opt/node@24/bin:$PATH"
+python3 -m py_compile infra/shoot/*.py
+bash -n infra/shoot/bootstrap.tftpl
 for file in scripts/* infra/{deploy.sh,activate}; do
   [[ -f "$file" ]] || continue
   case "$file" in *.py) python3 -m py_compile "$file";; *.mjs) node --check "$file";; *) bash -n "$file";; esac

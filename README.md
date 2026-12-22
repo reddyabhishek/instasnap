@@ -2,6 +2,10 @@
 
 Private film-prop social app with native Android, React administration, Fastify, PostgreSQL, persistent original media and a cue worker. The local stack and signed Android builds have been exercised on an Android 17 emulator. Physical camera, LAN and timing qualification remain open. Read [acceptance results](docs/acceptance-results.md) and [limitations](docs/known-limitations.md) before use. No production accounts or footage are supplied.
 
+## Shoot deployment
+
+Open [Build APK and deploy](https://github.com/reddyabhishek/instasnap/actions/workflows/deploy.yml), choose **Run workflow**, select **main** and **deploy**. A successful run serves one signed Android APK under the owner login in the control center’s portable project section. Use **stop** between shoots to back up and shut down compute. **Resume** starts the same release. Wait for a green result. Pull requests only run unprivileged checks.
+
 ## First run on the Mac
 
 Use Terminal in the project folder. The setup script installs local Homebrew dependencies, npm packages, Playwright Chromium, Docker Desktop and Android command-line tools. Review the licences yourself. Finish Docker Desktop’s setup and wait for the engine to start.
@@ -37,7 +41,7 @@ Successful release builds produce apps/android/app/build/outputs/apk/set/release
 
 The public source target is [reddyabhishek/instasnap](https://github.com/reddyabhishek/instasnap). Local film documents including docs/PRD.md, private keys, databases, media, environments and rehearsal screenshots stay excluded. For the original workspace with artifacts/instasnap.bundle, bash scripts/repository push attaches the reviewed history, checks the owner, origin and public visibility, and uses a normal fast-forward push. It stops if remote history differs. A normal clone uses standard Git.
 
-The [free-tier plan](docs/free-tier-deployment-plan.md) supersedes earlier deployment instructions. Cloud provisioning and manual cloud deployments are disabled. The [shoot checklist](docs/shoot-checklist.md) covers the disconnected workflow. Use [local release procedures](docs/rollback.md) for packaging and updates. Public CI never receives the signing identity. A signed set build requires the correct host CA.
+Review the [shoot runbook and Free plan](docs/free-tier-deployment-plan.md) before a shoot. The [shoot checklist](docs/shoot-checklist.md) covers the disconnected workflow. Use [local release procedures](docs/rollback.md) for packaging and updates. Signing is restricted to the protected shoot environment. A signed set build requires the correct host CA.
 
 ## Guides
 
