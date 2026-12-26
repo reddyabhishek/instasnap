@@ -13,6 +13,8 @@ class LaunchTest {
     @Test fun cleanInstallRequiresPairing() {
         compose.onNodeWithText("InstaSnap").assertIsDisplayed()
         compose.onNodeWithText("Pair phone").assertIsDisplayed()
+        compose.onNodeWithText("Six-digit device PIN").assertIsDisplayed()
+        compose.onNodeWithText("Advanced setup").performClick()
         compose.onNodeWithText("Pairing code").assertExists()
         compose.onNodeWithText("New crew PIN").assertExists()
     }

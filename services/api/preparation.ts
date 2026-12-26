@@ -6,7 +6,7 @@ import {sha,type Query} from './db.ts'
 // Pin only the surfaces referenced by this script. Other permitted items are fetched on demand.
 export function requiredAssets(s:State,r:Row,now:number){
   const v=visible(s,r.target,story(r,now)), ids=new Set<string>(), posts=new Set<string>()
-  const add=(id:string)=>{if(id)ids.add(id)}
+  const add=(id:string)=>{if(id&&!id.startsWith('cast:'))ids.add(id)}
   const person=(id:string)=>{if(id)add(get(v.profiles,id).avatar)}
   const playlist=(f:Row)=>f.entries.forEach(e=>posts.add(e.post))
   person(r.target)

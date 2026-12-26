@@ -71,14 +71,23 @@ class Link(val ctx:Context){
     @Synchronized fun api(route:String,body:J?=null,key:String=uuid(),bytes:ByteArray?=null,retry:Boolean=true):J{
         require(host.startsWith("https://")&&host.toHttpUrlOrNullSafe()){"Enter an HTTPS server"}
         val builder=Request.Builder().url(host+"/api/v1"+route).header("X-InstaSnap","1").header("Idempotency-Key",key)
-        if(route !in listOf("/pair","/login","/refresh"))builder.header("Authorization","Bearer "+vault.get("access"))
+        if(route !in listOf("/pair","/login","/refresh","/enrol"))builder.header("Authorization","Bearer "+vault.get("access"))
         if(bytes!=null){
             builder.header("X-Checksum",MessageDigest.getInstance("SHA-256").digest(bytes).hex())
                 .header("X-Epoch",body!!.s("epoch")).put(bytes.toRequestBody("application/octet-stream".toMediaType()))
         }else if(body!=null)builder.post(body.toString().toRequestBody("application/json".toMediaType()))
         http.newCall(builder.build()).execute().use { r->
-            if(r.code==401&&retry&&route !in listOf("/login","/refresh","/pair")){
-                credentials(api("/refresh",obj("refresh" to vault.get("refresh")),retry=false))
+            if(r.code==401&&retry&&route !in listOf("/login","/refresh","/pair","/enrol")){
+                try{credentials(api("/refresh",obj("refresh" to vault.get("refresh"),"key" to vault.get("key")),retry=false))}
+                catch(e:Failure){
+                    if(e.status==410){
+                        ctx.clearCards()
+                        // Retain unsent camera originals and jobs for crew recovery.
+                        dir.listFiles()?.filter{it.name=="snapshot"||it.name.matches(Regex("[a-f0-9-]{36}-(poster|play|small|source|fallback)"))}?.forEach{it.delete()}
+                        for(k in listOf("access","refresh","key","id","users","name","run","recent","device","project","pin"))vault.drop(k)
+                    }
+                    throw e
+                }
                 return api(route,body,key,bytes,false)
             }
             val data=runCatching{J(r.body!!.string())}.getOrDefault(J())
@@ -89,6 +98,14 @@ class Link(val ctx:Context){
     private fun String.toHttpUrlOrNullSafe()=runCatching{java.net.URI(this).let{it.host!=null&&it.rawUserInfo==null&&it.path.isEmpty()&&it.query==null&&it.fragment==null}}.getOrDefault(false)
     fun credentials(result:J){
         for(k in listOf("access","refresh","device","project","id"))vault.put(k,result.s(k))
+    }
+    fun enroll(url:String,pin:String){
+        require(pin.matches(Regex("[0-9]{6}"))){"Enter the six-digit PIN"}
+        val installation=vault.get("installation").ifEmpty{uuid().also{vault.put("installation",it)}}
+        host=url.trim().trimEnd('/')
+        val r=api("/enrol",obj("pin" to pin,"installation" to installation))
+        vault.put("key",r.s("key"));vault.put("host",host);vault.put("name",r.s("login"))
+        credentials(r)
     }
     fun pair(url:String,code:String,pin:String){
         require(pin.length>=4){"Choose at least four digits"}

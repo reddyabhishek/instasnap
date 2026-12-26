@@ -54,10 +54,19 @@ val Black=Color.Black
     val paired=m.vault.get("key").isNotEmpty()
     var name by remember{mutableStateOf("")}
     var password by remember{mutableStateOf("")}
-    var host by remember{mutableStateOf(m.link.host)}
+    var advanced by remember{mutableStateOf(false)}
+    var host by remember{mutableStateOf(m.link.host.ifEmpty{BuildConfig.AUTHORITY})}
+    var pin by remember{mutableStateOf("")}
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(28.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
         Spacer(Modifier.height(110.dp))
         Text("InstaSnap",fontSize=32.sp,fontWeight=FontWeight.Bold,letterSpacing=(-1).sp)
+        if(!paired&&!advanced){
+            Input(pin,"Six-digit device PIN",true){pin=it.filter{c->c in '0'..'9'}.take(6)}
+            Button(enabled=!m.loading,onClick={val grant=pin;pin="";m.session{m.link.enroll(host,grant)}},modifier=Modifier.fillMaxWidth().height(48.dp)){Text("Pair phone")}
+            Action("Advanced setup"){advanced=true}
+            return@Column
+        }
+        if(!paired)Action("Use device PIN"){advanced=false}
         if(!paired)Input(host,"https://…"){host=it}
         Input(name,if(paired)"Username" else "Pairing code"){name=it}
         Input(password,if(paired)"Password" else "New crew PIN",true){password=it}
@@ -79,7 +88,8 @@ val Black=Color.Black
     val avatar=m.find("profiles",id).s("avatar")
     Box(Modifier.size(size.dp).clip(CircleShape).clickable{if(click!=null)click()else m.go("Profile",id)}
         .then(if(ring)Modifier.border(2.dp,Brush.linearGradient(listOf(Color(0xffffae75),Color(0xffeb7898),Color(0xff4ea9b5))),CircleShape).padding(4.dp)else Modifier).clip(CircleShape).background(Color(0xffeeeeee)),contentAlignment=Alignment.Center){
-        if(avatar.startsWith("art:"))Illustration(avatar)else if(avatar!="")Photo(m.file(avatar,"small"),Modifier.fillMaxSize())else Icon(icons.Person,null,tint=Grey,modifier=Modifier.fillMaxSize(.7f))
+        if(avatar.startsWith("cast:"))remember(avatar){m.activity.portrait(avatar)?.asImageBitmap()}?.let{Image(it,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)}
+        else if(avatar.startsWith("art:"))Illustration(avatar)else if(avatar!="")Photo(m.file(avatar,"small"),Modifier.fillMaxSize())else Icon(icons.Person,null,tint=Grey,modifier=Modifier.fillMaxSize(.7f))
     }
 }
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)

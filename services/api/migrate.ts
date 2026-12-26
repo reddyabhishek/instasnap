@@ -1,9 +1,15 @@
+import {recover} from './access.ts'
 import {readFileSync} from 'node:fs'
 import {db,transaction,password} from './db.ts'
 import {empty,check} from '../../packages/contracts/core.ts'
 await transaction(async q=>{
   await q(readFileSync(new URL('./migrations/001.sql',import.meta.url),'utf8'))
   await q('INSERT INTO project(state) VALUES($1) ON CONFLICT(singleton) DO NOTHING',[empty()])
+  if(process.argv[2]==='recover-owner'){
+    const [p]=await q('SELECT run FROM project FOR UPDATE')
+    check(!p.run,'Stop the active rehearsal first')
+    await recover(q,process.argv[3],readFileSync(0,'utf8').trimEnd())
+  }
   if(process.argv[2]==='owner'){
     const login=process.argv[3]?.trim().toLowerCase()
     const input=readFileSync(0,'utf8').trimEnd()

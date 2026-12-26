@@ -1,3 +1,4 @@
+import {advance} from '../api/playback.ts'
 import {beat,transaction,persist} from '../api/db.ts'
 import {tick,elapsed} from '../../packages/contracts/takes.ts'
 import {setTimeout as sleep} from 'node:timers/promises'
@@ -5,6 +6,10 @@ let pulse=0
 for(;;){
   try{
     if(Date.now()-pulse>2000){await beat('clock');pulse=Date.now()}
+    await transaction(async q=>{
+      const [p]=await q("SELECT * FROM project WHERE EXISTS(SELECT 1 FROM playback WHERE ended IS NULL) FOR UPDATE SKIP LOCKED")
+      if(p)await advance(q,p,Date.now())
+    })
     await transaction(async q=>{
       const [p]=await q("SELECT * FROM project WHERE run->>'phase'='Running' FOR UPDATE SKIP LOCKED")
       if(!p)return

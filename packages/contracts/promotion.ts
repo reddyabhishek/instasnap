@@ -6,7 +6,7 @@ const kinds=['posts','messages','comments','edges'] as const
 export function candidates(base:State,take:State){
   return kinds.flatMap(table=>{
     const original=new Set(base[table].map(row=>row.id))
-    return take[table].filter(row=>!original.has(row.id)&&!row.archived&&row.kind!=='view')
+    return take[table].filter(row=>!original.has(row.id)&&!row.nativeRun&&!row.archived&&row.kind!=='view')
       .map(row=>({table,id:row.id,description:row.caption||row.text||row.kind||'Attachment',author:row.author}))
   })
 }

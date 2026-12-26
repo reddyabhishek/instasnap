@@ -38,10 +38,12 @@ import java.time.format.DateTimeFormatter
 import kotlin.math.min
 
 class MainActivity:ComponentActivity(){
+    var card by mutableStateOf("")
     var destination by mutableStateOf("")
-    override fun onNewIntent(intent:Intent){super.onNewIntent(intent);destination=intent.getStringExtra("alert").orEmpty()}
+    override fun onNewIntent(intent:Intent){super.onNewIntent(intent);card=intent.getStringExtra("liveCard").orEmpty();destination=intent.getStringExtra("alert").orEmpty()}
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
+        channels();card=intent.getStringExtra("liveCard").orEmpty()
         enableEdgeToEdge()
         destination=intent.getStringExtra("alert").orEmpty()
         getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("activity","Activity",NotificationManager.IMPORTANCE_DEFAULT))
@@ -152,7 +154,7 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
         }
         return state.list(k).firstOrNull{it.uid==id}?:J()
     }
-    fun name(id:String)=find("profiles",id).s("username")
+    fun name(id:String)=find("profiles",id).let{it.s("username")+if(it.optBoolean("bot")&&it.optBoolean("verified"))" ✓" else ""}
     fun feed(k:String)=rows("feeds").firstOrNull{it.s("name")==k}?:J()
     fun ordered(k:String)=feed(k).list("entries").mapNotNull{e->find("posts",e.s("post")).takeIf{it.uid.isNotEmpty()}}
     fun file(id:String,type:String="play"):File?{
@@ -196,6 +198,7 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
     }
     fun toggle(kind:String,item:String,on:Boolean=!edge(kind,item)){
         when{
+            kind=="follow"&&rows("alerts").any{it.s("nativeRun").isNotEmpty()&&it.s("author")==item&&it.s("type") in listOf("follow","mutual","accepted","suggested")}->act("edge","kind" to kind,"ref" to item,"on" to on)
             kind=="follow"&&(item.startsWith("crowd:")||relationship(item).length()>0)->perform("follow",item,on)
             kind=="commentLike"&&item.startsWith("comment:")->perform("commentLike",item,on)
             else->act("edge","kind" to kind,"ref" to item,"on" to on)
@@ -220,6 +223,7 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
         scope.launch{
             try{
                 withContext(Dispatchers.IO){synchronized(link){work()}}
+                activity.stopService(Intent(activity,Receiving::class.java))
                 activity.getSystemService(NotificationManager::class.java).cancelAll()
                 data=J();projected=null;history.clear();versions="";positions.clear();lastEpoch=-1;draft.clear()
                 requests=MediaRequests();verified="";cached=false;me=link.me;screen=Screen("Home");sheet="";notice="";banner=null;blocked=false
@@ -232,7 +236,7 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
         val ref=n.s("ref")
         if(n.s("to")!=me)return
         if(n.has("screen")){
-            perform("open",n.uid)
+            if(n.has("nativeRun"))act("read","ref" to n.uid)else perform("open",n.uid)
             val dest=n.s("destination")
             when(n.s("screen")){
                 "Comments"->{go("Post",n.s("post"));highlight=dest;panel("Comments",n.s("post"))}
@@ -259,7 +263,7 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
         "camera" to permit(Manifest.permission.CAMERA),"mic" to permit(Manifest.permission.RECORD_AUDIO),
         "flash" to activity.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH),
         // The v1 server reads build as the cue protocol. Keep it stable across APK updates.
-        "director" to 2,"world" to world.uid,"build" to 1,"androidVersionCode" to BuildConfig.VERSION_CODE,"free" to activity.filesDir.usableSpace,"os" to Build.VERSION.RELEASE,"model" to Build.MODEL,
+        "nativeVersion" to 4,"permission" to activity.allowed(),"channel" to activity.enabledChannel(),"director" to 2,"world" to world.uid,"build" to 1,"androidVersionCode" to BuildConfig.VERSION_CODE,"free" to activity.filesDir.usableSpace,"os" to Build.VERSION.RELEASE,"model" to Build.MODEL,
         "battery" to activity.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),
         "width" to activity.resources.configuration.screenWidthDp,"uncertainty" to uncertainty,"push" to vault.get("push"),"cursor" to data.s("cursor"))
     suspend fun listen(){
@@ -303,7 +307,7 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
         val user=me
         val pin=world
         val query=if(pin.uid.isNotBlank())"?world="+pin.uid else versions
-        val result=withContext(Dispatchers.IO){link.api("/sync"+query)}
+        val result=withContext(Dispatchers.IO){link.api("/sync"+query+(if(query.isEmpty())"?" else "&")+"library=1")}
         if(result.optLong("revision")<data.optLong("revision"))return
         val expected=result.row("run").s("world")
         if(expected!=""&&expected==pin.uid)result.put("world",pin)
@@ -313,14 +317,15 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
         val newEpoch=result.optInt("epoch")
         if(newEpoch!=lastEpoch){
             if(lastEpoch>=0||fresh.uid.isNotEmpty()){
+                val native=fresh.optBoolean("nativeOnly")||data.row("run").optBoolean("nativeOnly")
                 data=result;projected=null;projectionCursor="";pulse=0L
                 draft.clear();ref="";presented=0
                 kind=fresh.s("kind").ifEmpty{"Post"}
                 positions.clear();direct(fresh);banner=null;active="";muted=fresh.optBoolean("mute")
-                activity.getSystemService(NotificationManager::class.java).cancelAll()
+                if(!native)activity.getSystemService(NotificationManager::class.java).cancelAll()
             }
             cached=false;verified="";cacheError="";direction="";requests=MediaRequests();uncertainty=Long.MAX_VALUE
-            if(fresh.uid.isBlank()||fresh.s("phase")=="Prepared"&&fresh.uid!=vault.get("run"))blocked=false
+            if(fresh.uid.isBlank()||fresh.optBoolean("nativeOnly")||fresh.s("phase")=="Prepared"&&fresh.uid!=vault.get("run"))blocked=false
             lastEpoch=newEpoch
         }
         if(data.length()>0&&result.row("state").row("settings").optInt("apply")!=state.row("settings").optInt("apply")){
@@ -369,7 +374,7 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
             val previous=J(saved.readText())
             if(previous.uid==m.me&&previous.s("project")==m.vault.get("project")){
                 m.data=previous;m.lastEpoch=previous.optInt("epoch")
-                if(previous.row("run").uid.isNotBlank())m.blocked=true
+                if(previous.row("run").uid.isNotBlank()&&!previous.row("run").optBoolean("nativeOnly"))m.blocked=true
             }
         }
         m.link.dir.listFiles().orEmpty().filter{it.extension=="job"}.forEach(m.link::schedule)
@@ -379,7 +384,7 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
                 m.update()
                 pause=300
             }catch(e:IOException){m.online=false;pause=min(10000,pause*2)}
-            catch(e:Failure){if(e.status==401||e.status==403){m.me="";m.data=J();m.projected=null;m.notice="Sign in again";break}}
+            catch(e:Failure){if(e.status==401||e.status==403||e.status==410){m.me="";m.data=J();m.projected=null;m.notice="Sign in again";break}}
             val before=m.refresh
             val sleep=when{!m.foreground->10000L;!m.online->pause;m.streaming->2000L;m.filming->220L;else->450L}
             withTimeoutOrNull(sleep){while(m.refresh==before)delay(50)}
@@ -394,6 +399,15 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
         }
     }
     MediaCache(m)
+    LaunchedEffect(m.activity.card,m.data){
+        if(m.activity.card.isNotBlank()){
+            val c=J(m.activity.card)
+            if(c.s("actor")==m.me&&c.s("epoch")==m.epoch.toString()&&c.s("project")==m.data.s("project")&&c.s("run")==m.run.s("playback")){
+                val alert=m.find("alerts",c.uid)
+                if(alert.s("nativeRun")==c.s("run")){m.activity.card="";m.openAlert(alert)}
+            }
+        }
+    }
     LaunchedEffect(m.activity.destination,m.data){
         val dest=m.activity.destination
         if(dest.isNotEmpty()&&m.data.length()>0){

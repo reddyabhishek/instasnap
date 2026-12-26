@@ -2,6 +2,8 @@
 
 Private film-prop social app with native Android, React administration, Fastify, PostgreSQL, persistent original media and a cue worker. The local stack and signed Android builds have been exercised on an Android 17 emulator. Physical camera, LAN and timing qualification remain open. Read [acceptance results](docs/acceptance-results.md) and [limitations](docs/known-limitations.md) before use. No production accounts or footage are supplied.
 
+Read the [4.0 crew guide and verification map](docs/live-notifications.md) for device enrollment, native notifications, project access and recovery.
+
 ## Shoot deployment
 
 Open [Build APK and deploy](https://github.com/reddyabhishek/instasnap/actions/workflows/deploy.yml), choose **Run workflow**, select **main** and **deploy**. A successful run serves one signed Android APK under the owner login in the control center’s portable project section. Use **stop** between shoots to back up and shut down compute. **Resume** starts the same release. Wait for a green result. Pull requests only run unprivileged checks.

@@ -13,6 +13,9 @@ use_release(){
 compose(){ docker compose -p instasnap-shoot --env-file "$PWD/db.env" -f "$dir/compose.yaml" "$@"; }
 query(){ compose exec -T db psql -XAtq -v ON_ERROR_STOP=1 -U film -d film -c "$1"; }
 idle(){
+  if [[ "$(query "SELECT to_regclass('public.playback') IS NOT NULL")" = t ]]; then
+    test "$(query "SELECT NOT EXISTS(SELECT FROM playback WHERE ended IS NULL)")" = t || return 1
+  fi
   test ! -e shoot.lock && test "$(query "SELECT NOT EXISTS(SELECT FROM project WHERE run IS NOT NULL) AND NOT EXISTS(SELECT FROM asset WHERE status IN ('queued','processing'))")" = t
 }
 backup(){
@@ -84,7 +87,11 @@ import {readFileSync} from "node:fs"
 const secret=readFileSync(0,"utf8").trim()
 await db.query("INSERT INTO account(project,login,secret,role) SELECT id,$1,$2,$1 FROM project WHERE NOT EXISTS(SELECT FROM account WHERE role=$1)",["owner",secret])
 await db.end()' <owner-verifier
+idle
 compose exec -T api node services/api/director-smoke.ts
+compose exec -T api node services/api/live-smoke.ts
+idle
+query "UPDATE project SET state=jsonb_set(state,'{settings,nativeQueues}','true'::jsonb),revision=revision+1 WHERE run IS NULL AND NOT (state->'settings' ? 'nativeQueues')"
 # Only opt-in scenes use the new projection. Preserve explicit owner opt-outs.
 query "UPDATE project SET state=jsonb_set(state,'{settings,director}','true'::jsonb),revision=revision+1 WHERE run IS NULL AND NOT (state->'settings' ? 'director')"
 compose up -d --no-build --wait caddy

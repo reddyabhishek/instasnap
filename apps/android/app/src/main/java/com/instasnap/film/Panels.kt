@@ -141,7 +141,7 @@ import java.io.File
         if(target!=null){
             if(target.s("parent")!="")opened[target.s("parent")]=replies[target.s("parent")].orEmpty().indexOf(target)+1
             withFrameNanos{}
-            val pos=all.filter{it.s("parent")==""}.flatMap{c->listOf(c)+replies[c.uid].orEmpty().take(opened[c.uid]?:0)}.indexOf(target)
+            val pos=if(m.world.uid=="")all.indexOf(target) else all.filter{it.s("parent")==""}.flatMap{c->listOf(c)+replies[c.uid].orEmpty().take(opened[c.uid]?:0)}.indexOf(target)
             if(pos>=0)list.scrollToItem(pos)
         }
     }
@@ -186,7 +186,19 @@ import java.io.File
     var pin by remember{mutableStateOf("")}
     val permissions=rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()){m.refresh++}
     Column(Modifier.verticalScroll(rememberScrollState())){
+        if(m.vault.get("pin").isEmpty()){
+            Text("Crew setup · create a separate local lock before handing over the phone.")
+            Input(pin,"New crew PIN",true){pin=it}
+            Action("Set crew PIN"){if(pin.length>=4&&pin.all{it.isDigit()}){m.vault.put("pin",pin);pin=""}}
+            return@Column
+        }
         if(pin!=m.vault.get("pin")||pin.isEmpty()){Input(pin,"Crew PIN",true){pin=it};return@Column}
+        if(Receiving.until>0L)Action("Stop receiving · "+m.readDate(Receiving.until,"HH:mm")){m.activity.stopService(android.content.Intent(m.activity,Receiving::class.java))}
+        else Action("Start receiving · 1 hour"){
+            if(!m.activity.allowed()&&Build.VERSION.SDK_INT>=33)permissions.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+            else if(!m.activity.enabledChannel()||!m.activity.allowed())m.notice="Enable Live notifications in Android settings"
+            else m.activity.startForegroundService(android.content.Intent(m.activity,Receiving::class.java))
+        }
         Text(m.link.host,fontWeight=FontWeight.Bold)
         Text("Profile  "+m.name(m.me)+"\nTake  "+m.epoch+" · "+m.phase+"\nClock uncertainty  "+m.uncertainty+" ms")
         Text(if(m.cached)"Media verified" else "Checking media")
