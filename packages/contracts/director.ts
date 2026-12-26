@@ -50,7 +50,7 @@ export function validate(s:State,w:Row,config:Row,now:number){
  const post=(id:string)=>check(posts.has(id),'Missing or expired post '+id)
  person(viewer)
  const assets=new Set<string>()
- function avatar(p:Row){if(p.avatar&&!p.avatar.startsWith('art:'))assets.add(p.avatar)}
+ function avatar(p:Row){if(p.avatar&&!p.avatar.startsWith('art:')&&!p.avatar.startsWith('cast:'))assets.add(p.avatar)}
  for(const p of [...w.people,...v.profiles]){avatar(p);for(const ref of p.grid||[])post(ref)}
  for(const p of v.posts)for(const a of p.assets)assets.add(a)
  for(const [ref,fields] of Object.entries<Row>(w.appearance)){

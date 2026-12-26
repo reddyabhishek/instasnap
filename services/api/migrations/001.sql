@@ -42,3 +42,40 @@ CREATE TABLE IF NOT EXISTS director_revision(
 CREATE INDEX IF NOT EXISTS director_project ON director_revision(project,kind,created);
 CREATE TABLE IF NOT EXISTS director_name(
  project uuid REFERENCES project, username text NOT NULL, identity text NOT NULL, PRIMARY KEY(project,username));
+
+-- Additive generation 2. Old readers can ignore these tables and nullable columns.
+ALTER TABLE project ADD COLUMN IF NOT EXISTS library_clock timestamptz DEFAULT now();
+ALTER TABLE session ADD COLUMN IF NOT EXISTS full_at timestamptz;
+ALTER TABLE account ADD COLUMN IF NOT EXISTS removed_at timestamptz;
+ALTER TABLE account ADD COLUMN IF NOT EXISTS last_login timestamptz;
+ALTER TABLE device ADD COLUMN IF NOT EXISTS assigned uuid REFERENCES account;
+CREATE TABLE IF NOT EXISTS receiver(
+ device uuid PRIMARY KEY REFERENCES device, actor uuid NOT NULL REFERENCES account,
+ lease uuid NOT NULL, seen bigint NOT NULL, deadline bigint NOT NULL, problem text NOT NULL,
+ permission boolean NOT NULL, channel boolean NOT NULL, test uuid);
+CREATE TABLE IF NOT EXISTS queue_revision(
+ id uuid PRIMARY KEY, project uuid NOT NULL REFERENCES project, series uuid NOT NULL, body jsonb NOT NULL,
+ created timestamptz NOT NULL DEFAULT clock_timestamp());
+CREATE INDEX IF NOT EXISTS queue_history ON queue_revision(project,series,created DESC);
+CREATE TABLE IF NOT EXISTS playback(
+ id uuid PRIMARY KEY, project uuid NOT NULL REFERENCES project, revision uuid REFERENCES queue_revision,
+ device uuid REFERENCES device, actor uuid REFERENCES account, epoch int NOT NULL, body jsonb NOT NULL,
+ created timestamptz NOT NULL DEFAULT clock_timestamp(), ended timestamptz);
+CREATE UNIQUE INDEX IF NOT EXISTS one_playback ON playback(project) WHERE ended IS NULL;
+CREATE TABLE IF NOT EXISTS card(
+ run uuid REFERENCES playback, event uuid NOT NULL, detail jsonb NOT NULL, dispatched bigint NOT NULL,
+ receipts jsonb NOT NULL DEFAULT '{}', PRIMARY KEY(run,event));
+CREATE TABLE IF NOT EXISTS library_revision(
+ project uuid REFERENCES project, subject uuid NOT NULL, revision uuid PRIMARY KEY, body jsonb NOT NULL,
+ created timestamptz NOT NULL DEFAULT clock_timestamp());
+CREATE TABLE IF NOT EXISTS enrolment(
+ device uuid PRIMARY KEY REFERENCES device, lookup text UNIQUE, verifier text NOT NULL, deadline bigint NOT NULL);
+CREATE TABLE IF NOT EXISTS trusted_browser(
+ id uuid PRIMARY KEY, account uuid NOT NULL REFERENCES account, proof text UNIQUE NOT NULL, verifier text NOT NULL,
+ attempts int NOT NULL DEFAULT 0, retry bigint NOT NULL DEFAULT 0, deadline bigint NOT NULL);
+CREATE TABLE IF NOT EXISTS setup_grant(
+ account uuid PRIMARY KEY REFERENCES account, proof text UNIQUE NOT NULL, deadline bigint NOT NULL);
+CREATE TABLE IF NOT EXISTS access_audit(
+ id bigserial PRIMARY KEY, principal uuid, subject uuid, operation text, outcome text, created timestamptz DEFAULT now());
+CREATE TABLE IF NOT EXISTS pin_window(
+ scope text PRIMARY KEY, attempts int NOT NULL DEFAULT 0, resets bigint NOT NULL);

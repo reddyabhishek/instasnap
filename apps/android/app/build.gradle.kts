@@ -4,6 +4,7 @@ plugins {
 }
 val keys = file(System.getenv("SIGNING_DIR") ?: "../../../.private/signing")
 android {
+    sourceSets.getByName("main").assets.srcDir("../../admin/public/cast")
     namespace = "com.instasnap.film"
     compileSdk = 37
     buildToolsVersion = "36.0.0"
@@ -12,7 +13,7 @@ android {
         minSdk = 29
         targetSdk = 37
         versionCode = providers.environmentVariable("VERSION_CODE").orElse("2").get().toInt()
-        versionName = providers.environmentVariable("VERSION_NAME").orElse("1.0.${versionCode!! - 1}").get()
+        versionName = providers.environmentVariable("VERSION_NAME").orElse("4.0.dev.${versionCode!!}").get()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
@@ -26,8 +27,16 @@ android {
     buildTypes { release { signingConfig = signingConfigs.findByName("film") } }
     flavorDimensions += "authority"
     productFlavors {
-        create("cloud") { dimension = "authority" }
-        create("set") { dimension = "authority"; applicationIdSuffix = ".set" }
+        create("cloud") {
+            dimension = "authority"
+            buildConfigField("String","AUTHORITY","\"https://instasnap.m08studios.in\"")
+        }
+        create("set") {
+            dimension = "authority"; applicationIdSuffix = ".set"
+            val setHost = providers.environmentVariable("SET_HOST").orNull ?: file("../../../.private/tls/host").takeIf { it.exists() }?.readText()?.trim() ?: "localhost"
+            require(setHost.matches(Regex("[a-zA-Z0-9.-]+")))
+            buildConfigField("String","AUTHORITY","\"https://$setHost:8443\"")
+        }
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

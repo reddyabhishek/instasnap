@@ -21,6 +21,7 @@ val Model.view get()=projected?.optJSONObject("director")?:data.row("view")
 fun Model.perform(action:String,ref:String="",on:Boolean=true,text:String="")=
     act("perform","action" to action,"ref" to ref,"on" to on,"text" to text,"world" to world.uid)
 fun Model.people(ref:String,kind:String):List<String>{
+    if(kind=="group"&&find("alerts",ref).has("sample"))return find("alerts",ref).strings("sample")
     val key="$ref/$kind"
     val rows=view.row("lists").takeIf{it.has(key)}?:world.row("lists")
     return rows.strings(key)
@@ -83,7 +84,7 @@ fun Model.badge(key:String)=view.row("badges").row(key).s("display")
             Text(n.s("text").ifEmpty{n.s("type")},fontSize=14.sp)
             Text(m.readDate(n.optLong("at"),"HH:mm"),color=Grey,fontSize=12.sp)
             if(n.s("type")=="request"&&!n.optBoolean("confirmed")){
-                Row{Action("Confirm"){m.perform("confirm",n.uid)};Action("Delete",Grey){m.perform("dismiss",n.uid)}}
+                Row{Action("Confirm"){if(n.has("nativeRun"))m.act("cardAction","id" to n.uid,"verb" to "Confirm")else m.perform("confirm",n.uid)};Action("Delete",Grey){if(n.has("nativeRun"))m.act("cardAction","id" to n.uid,"verb" to "Delete")else m.perform("dismiss",n.uid)}}
             }
         }
         if(n.s("type") in listOf("follow","mutual","suggested","accepted"))Follow(m,who)

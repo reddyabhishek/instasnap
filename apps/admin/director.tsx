@@ -10,6 +10,7 @@ const packs=d=>opts(d.director.filter(x=>x.kind==='pack'))
 const get=(kind,uid)=>api('/admin/director/'+kind+'/'+uid)
 const dataRows=(s:string):Row[]=>parse(s,{columns:true,bom:true,skip_empty_lines:true}) as Row[]
 function Portrait({p}:any){
+ if(p?.avatar?.startsWith('cast:'))return <img alt="" className="face" src={'/cast/'+p.avatar.slice(5)+'.jpg'}/>
  if(p?.avatar&&!p.avatar.startsWith('art:'))return <img className="face" src={media(p.avatar,'small')}/>
  const hue=Number(p?.avatar?.split(':')[1]||0)*137.508
  return <i className="face" style={{background:'linear-gradient(145deg,hsl('+hue+' 65% 76%), hsl('+(hue+48)+' 48% 38%))'}}>{p?.username?.[0]?.toUpperCase()}</i>

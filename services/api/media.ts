@@ -19,7 +19,7 @@ export async function version(uid:string,name:string,type:string){
 }
 export function accessible(s:Row,user:string,now:number){
   const v=visible(s as any,user,now)
-  return new Set([...v.posts.flatMap(p=>p.assets),...v.profiles.map(p=>p.avatar),...v.messages.map(m=>m.asset)].filter(Boolean))
+  return new Set([...v.posts.flatMap(p=>p.assets),...v.profiles.map(p=>p.avatar),...v.messages.map(m=>m.asset)].filter(a=>a&&!a.startsWith("cast:")))
 }
 export async function capacity(bytes:number){
   const limit=Number(process.env.SHOOT_LIMIT)

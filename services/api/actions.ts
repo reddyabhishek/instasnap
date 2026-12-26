@@ -1,3 +1,6 @@
+import {grant} from './access.ts'
+import {curate,materialize,totals,starters} from './library.ts'
+import {manage,cardAction} from './playback.ts'
 import {pin,studio,revision} from './director.ts'
 import {candidates,promote} from '../../packages/contracts/promotion.ts'
 import {normalizeImport} from '../../packages/contracts/import.ts'
@@ -9,7 +12,7 @@ import type {Query} from './db.ts'
 import {buildManifest} from './preparation.ts'
 import {upload} from './media.ts'
 import {parse} from 'csv-parse/sync'
-const actorOps=['perform','edge','editPost','editComment','archive','report','share','message','read','publish','comment','profile','open','refresh','upload','complete','chunk']
+const actorOps=['cardAction','perform','edge','editPost','editComment','archive','report','share','message','read','publish','comment','profile','open','refresh','upload','complete','chunk']
 async function checkMedia(q:Query,p:Row,u:Row,b:Row){
   const ids=b.op==='publish'?b.assets:[b.asset,b.avatar,b.prepared].filter(Boolean)
   check(Array.isArray(ids)&&ids.length<=10,'Choose up to ten files')
@@ -38,6 +41,34 @@ export async function apply(q:Query,p:Row,u:Row,b:Row,bytes?:Buffer):Promise<Row
   check(!['account','import','settings','deleteAsset','releaseBackup'].includes(op)||u.role==='owner','Owner required',403)
   if(['upload','complete','chunk'].includes(op))return upload(q,u,p,b,bytes)
   if(!admin&&r)check(r.target===u.id&&r.devices.includes(u.device)&&!['Paused','Cancelled','Stopped','Failed','Completed'].includes(r.phase),'Take locked',409)
+  if(admin){
+    if(op==='enrolment'){
+      check(!(await q("SELECT 1 FROM playback WHERE ended IS NULL")).length,'End playback before pairing')
+      check(u.role!=='viewer','Operator required',403);return grant(q,p,b)}
+    if(['inbox','conversation','bot','totals'].includes(op)){
+      await checkMedia(q,p,u,{avatar:b.avatar})
+      return curate(q,p,b)
+    }
+    if(['publish','comment','message','saveQueue','share'].includes(op)){
+      const refs=[b.author,...(Array.isArray(b.to)?b.to:[b.to]),...(b.tags||[]),...(b.rows||b.generated||[]).map(x=>x.author)]
+      materialize(p,refs)
+      for(const a of s.profiles)if(refs.includes(a.id))check(!a.retired,'Restore archived bot first')
+    }
+  }
+  if(!admin&&['message','edge','share'].includes(op)){
+    starters(p,u.id)
+    materialize(p,[b.ref,...(Array.isArray(b.to)?b.to:[b.to])])
+  }
+  if(admin&&op==='message'&&b.viewer)starters(p,b.viewer)
+  if(op==='cardAction'){
+    check(!admin&&r?.target===u.id&&get(s.alerts,b.id).to===u.id,'Unavailable',403)
+    cardAction(p,b.id,b.verb);return {}
+  }
+  if(['saveQueue','playQueue','queueControl','testCard','checkQueue'].includes(op)){
+    check(admin&&u.role!=='viewer','Operator required',403)
+    return manage(q,p,u,b)
+  }
+  if(r?.playback&&['prepare','reset','control'].includes(op)&&!['pause','resume'].includes(b.cmd))check(false,'End notification playback first',409)
   if(['perform','directorFlag','savePack','retirePack','generateCrowd','checkWorld','publishWorld','defaults'].includes(op))return studio(q,p,u,b,story(r,now))
   await checkMedia(q,p,u,b)
   switch(op){
@@ -51,11 +82,18 @@ export async function apply(q:Query,p:Row,u:Row,b:Row,bytes?:Buffer):Promise<Row
       await q('INSERT INTO device(project,label,pairing) VALUES($1,$2,$3)',[p.id,str(b.label,80,true),sha(code)])
       return {code}
     }
-    case 'revoke':await q('UPDATE device SET revoked=true WHERE id=$1',[b.id]);await q('DELETE FROM session WHERE device=$1',[b.id]);break
+    case 'revoke':
+      await q('UPDATE device SET revoked=true,pairing=NULL WHERE id=$1 AND project=$2',[b.id,p.id])
+      await q('DELETE FROM session WHERE device=$1',[b.id])
+      await q('DELETE FROM enrolment WHERE device=$1',[b.id])
+      await q('DELETE FROM receiver WHERE device=$1',[b.id])
+      break
     case 'profile':{
       check(!r||!admin,'Stop the take before updating login details')
       if(!admin)b.id=u.id
+      check(!b.id||!get(s.profiles,b.id).bot,'Bot profiles have no credentials')
       const row=profile(s,b,admin)
+      if(admin&&b.policies)totals(s,row,b.policies)
       check(!(await q('SELECT 1 FROM director_name WHERE project=$1 AND username=$2',[p.id,row.username.toLowerCase()])).length,'Reserved crowd username')
       if(admin){
         if(!b.id)await q("INSERT INTO account(id,project,login,secret,role) VALUES($1,$2,$3,$4,'actor')",[row.id,p.id,row.username.toLowerCase(),await password(b.password)])
@@ -95,6 +133,8 @@ export async function apply(q:Query,p:Row,u:Row,b:Row,bytes?:Buffer):Promise<Row
       const refs=await q(`SELECT 'preset' AS label FROM scene WHERE strpos(config::text||baseline::text,$1)>0
         UNION ALL SELECT 'take' FROM take WHERE strpos(run::text||state::text,$1)>0
         UNION ALL SELECT 'Director revision' FROM director_revision WHERE strpos(body::text,$1)>0
+        UNION ALL SELECT 'Library revision' FROM library_revision WHERE strpos(body::text,$1)>0
+        UNION ALL SELECT 'Queue revision' FROM queue_revision WHERE strpos(body::text,$1)>0
         UNION ALL SELECT backup FROM backup_asset WHERE asset::text=$1 LIMIT 1`,[asset.id])
       check(!refs.length,'Retained by '+refs[0]?.label)
       await q('INSERT INTO retired_asset(id,project,operator,versions) VALUES($1,$2,$3,$4)',[asset.id,p.id,u.id,asset.versions])
@@ -109,7 +149,9 @@ export async function apply(q:Query,p:Row,u:Row,b:Row,bytes?:Buffer):Promise<Row
     }
     case 'visibility':{
       check(!r&&['posts','comments','messages'].includes(b.table),'Stop the take before changing visibility')
-      get(s[b.table],b.ref).hidden=!!b.hidden;break
+      get(s[b.table],b.ref).hidden=!!b.hidden
+      if(b.table==='posts')totals(s,get(s.profiles,get(s.posts,b.ref).author))
+      break
     }
     case 'pushTest':{
       check(!r&&process.env.PUSH_ENABLED==='true','Configure native push outside a take')
@@ -128,6 +170,7 @@ export async function apply(q:Query,p:Row,u:Row,b:Row,bytes?:Buffer):Promise<Row
     case 'scene':{
       check(!r,'Stop the current take')
       const config=b.config
+      check(!config?.nativeOnly&&!config?.playback&&!s.profiles.find(a=>a.id===config?.target)?.bot,'Choose a real viewer and a supported scene')
       check(!config?.world,'Duplicate this revision in Director Studio')
       check(config&&typeof config==="object","Supply a preset")
       await checkMedia(q,p,u,config)
@@ -184,6 +227,28 @@ export async function apply(q:Query,p:Row,u:Row,b:Row,bytes?:Buffer):Promise<Row
       }
       const prior=s.edges.some(e=>e.author===actor&&e.ref===b.ref&&e.kind===b.kind)
       const result=social(s,actor,b,story(r,now),{admin,session:u.sessionId,take:!!r,views:r?.views,silent:admin&&b.silent,history:admin&&b.history})
+      if(op==='publish'){
+        totals(s,get(s.profiles,actor))
+        if(admin&&b.generated?.length){
+          check(b.kind!=='Story'&&Array.isArray(b.generated)&&b.generated.length<=200,'Check generated comments')
+          const keys=new Map()
+          result.at=now-b.generated.length*30000
+          for(const [i,row] of b.generated.entries()){
+            check(row.author!==actor&&!get(s.profiles,row.author).blocked,'Choose another author at comment '+(i+1))
+            check(!row.parent||keys.has(row.parent),'Put the parent before its reply')
+            const item=social(s,row.author,{op:'comment',ref:result.id,text:row.text,parent:keys.get(row.parent),position:i,pinned:row.pinned},result.at+(i+1)*30000,{silent:true,admin:true})
+            keys.set(row.id,item.id)
+          }
+        }
+        for(const name of admin&&b.addTo||[]){
+          const entries=s.feeds.find(f=>f.id===s.settings.published[name])?.entries||[]
+          feed(s,{name,entries:[...entries,{id:id(),post:result.id}],publish:true})
+        }
+      }
+      if(op==='archive'&&b.table==='posts'){
+        const a=s.posts.find(x=>x.id===b.ref)
+        if(a)totals(s,get(s.profiles,a.author))
+      }
       if(r?.world){
         const change=(ref:string,amount:number)=>r.changes.push({action:'delta',ref,amount,origin:'real',id:id()})
         if(op==='edge'&&!!b.on!==prior&&result.id){

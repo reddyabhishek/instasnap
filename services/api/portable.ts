@@ -1,3 +1,4 @@
+import {resolveQueue} from '../../packages/contracts/queue.ts'
 import tar from 'tar-stream'
 import {createWriteStream} from 'node:fs'
 import {mkdir,mkdtemp,rename,rm} from 'node:fs/promises'
@@ -39,7 +40,8 @@ export async function exportBundle(user:Row,take?:string){
     for(const a of assets)check(a.status==='ready','Resolve unfinished asset '+a.id)
     const scenes=take?[]:await q('SELECT * FROM scene WHERE project=$1',[user.project])
     const director=take?[]:await q('SELECT * FROM director_revision WHERE project=$1',[user.project])
-    return {director,schema:2,kind:take?'take':'project',project:take?undefined:project,assets,takes,scenes}
+    const queues=take?[]:await q("SELECT DISTINCT ON (series) series,body-'device' as body FROM queue_revision WHERE project=$1 ORDER BY series,created DESC",[user.project])
+    return {queues,director,schema:2,kind:take?'take':'project',project:take?undefined:project,assets,takes,scenes}
   })
   const pack=tar.pack(),meta=Buffer.from(JSON.stringify(m,clean))
   const files=fileList(m)
@@ -69,7 +71,7 @@ function validate(m:Row){
     const people=ids(s.profiles),posts=ids(s.posts),comments=ids(s.comments),feeds=ids(s.feeds)
     const names=new Set()
     for(const p of s.profiles){
-      check(/^[a-z0-9_.]{1,30}$/i.test(p.username)&&!names.has(p.username.toLowerCase())&&(!p.avatar||assets.has(p.avatar)),'Invalid profile '+p.id)
+      check(/^[a-z0-9_.]{1,30}$/i.test(p.username)&&!names.has(p.username.toLowerCase())&&(!p.avatar||assets.has(p.avatar)||p.bot&&/^cast:[0-9]{1,2}$/.test(p.avatar)),'Invalid profile '+p.id)
       names.add(p.username.toLowerCase())
     }
     for(const row of [...s.profiles,...s.posts,...s.comments])for(const metric of Object.values<Row>(row.metrics||{}))value(metric)
@@ -82,6 +84,14 @@ function validate(m:Row){
     new Intl.DateTimeFormat('en',{timeZone:s.settings.zone})
   }
   state(m.project.state)
+  check(!m.queues||Array.isArray(m.queues),'Invalid queues')
+  const series=new Set()
+  for(const item of m.queues||[]){
+    check(uuid.test(item.series)&&!series.has(item.series)&&!item.body.device,'Invalid queue or phone binding')
+    series.add(item.series)
+    const {device,...cleaned}=resolveQueue(m.project.state,{...item.body,device:'unbound'},0)
+    item.body=cleaned
+  }
   for(const scene of m.scenes){state(scene.baseline);timeline(scene.baseline,scene.config);check(!scene.config.prepared||assets.has(scene.config.prepared),'Missing prepared media')}
   for(const t of m.takes){check(scenes.has(t.scene),'Missing scene');state(t.state)}
 }
@@ -130,7 +140,7 @@ export async function importBundle(user:Row,input:NodeJS.ReadableStream,dry:bool
       if(dry)return result
       check(!p.run&&!p.state.profiles.length&&!p.epoch&&!(await q('SELECT id FROM asset UNION ALL SELECT id FROM scene UNION ALL SELECT id FROM device LIMIT 1')).length,'Import into a new empty authority only',409)
       const actors=new Set(project.state.profiles.map(a=>a.id))
-      for(const a of project.state.profiles)
+      for(const a of project.state.profiles.filter(a=>!a.bot))
         await q("INSERT INTO account(id,project,login,secret,role,disabled) VALUES($1,$2,$3,$4,'actor',$5)",[a.id,p.id,a.username.toLowerCase(),token(),!!a.archived])
       for(const row of m!.director||[]){
         await q('INSERT INTO director_revision VALUES($1,$2,$3,$4,$5,$6,$7)',[row.id,p.id,row.kind,row.title,row.body,row.created,row.retired])
@@ -149,6 +159,11 @@ export async function importBundle(user:Row,input:NodeJS.ReadableStream,dry:bool
           await rename(join(dir,a.id,name),target)
           if(process.env.MEDIA_BUCKET)await version(a.id,name,v.type)
         }
+      }
+      project.state.settings.castOrigin??=project.id
+      for(const item of m!.queues||[]){
+        check(project.state.profiles.some(x=>x.id===item.body.target&&!x.bot),'Invalid queue recipient')
+        await q('INSERT INTO queue_revision VALUES(gen_random_uuid(),$1,$2,$3,now())',[p.id,item.series,{...item.body,device:''}])
       }
       p.state=project.state;p.epoch=project.epoch
       await persist(q,p,'restore',user.id)

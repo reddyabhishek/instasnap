@@ -24,10 +24,10 @@ table{border-collapse:collapse;text-align:left;width:100%}th,td,.line{border-bot
 img{height:50px;width:50px;object-fit:cover;vertical-align:middle;border-radius:4px}a{color:var(--blue)}pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .line{background:white}.line span{min-width:125px}.line button,td button{font-size:12px;padding:6px 9px}.tiles{display:flex;overflow:auto}.tiles button{display:grid;gap:5px}.selected{background:#dceaff;border-color:var(--blue)}
 .empty{padding:24px;text-align:center;color:#737b87}.login{display:grid;place-items:center;min-height:100vh}.login form{width:min(410px,95vw);padding:40px}.login .brand{margin:0 0 30px}.login h1{font-size:20px}.login button{width:100%}
-[role=status]{position:sticky;top:12px;background:#142540;color:white;padding:10px 16px;z-index:5;display:flex;justify-content:space-between;align-items:center;border-radius:7px;white-space:pre-wrap;margin:10px 0}
+[role=status]{position:relative;overflow-wrap:anywhere;background:#142540;color:white;padding:10px 16px;z-index:5;display:flex;justify-content:space-between;align-items:center;border-radius:7px;white-space:pre-wrap;margin:10px 0}
 [role=status] button{background:none;border:0}
 @media(max-width:980px){.shell{grid-template-columns:190px minmax(0,1fr)}aside{padding:18px 6px}aside button{font-size:13px}.stats{grid-template-columns:1fr 1fr}.form{grid-template-columns:1fr 1fr}main{padding:20px 14px}}
-@media(max-width:680px){.shell{display:block}aside{height:auto;position:static}nav{display:flex;overflow:auto}aside small{display:none}.form{grid-template-columns:1fr}}
+@media(max-width:680px){.shell{display:block}aside{height:auto;position:static}nav{display:flex;overflow:auto;gap:4px;flex:auto}nav button{width:auto;flex:none}aside{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center}aside nav{grid-column:1/-1;grid-row:2}aside>button{width:auto}aside small{display:none}.form{grid-template-columns:1fr}}
 .incoming,.outgoing{padding:8px 14px;width:fit-content;max-width:75%;border-radius:18px;background:#f1f3f5;overflow-wrap:anywhere}
 .outgoing{background:#494ae2;color:white;margin-left:auto}
 .crewRow,.previewRow,.mast{display:flex;align-items:center;gap:10px;padding:10px 0}
@@ -44,3 +44,23 @@ img{height:50px;width:50px;object-fit:cover;vertical-align:middle;border-radius:
 .inspector .form{grid-template-columns:repeat(auto-fit,minmax(128px,1fr))}
 .warning{padding:10px;color:#7e390a;background:#fff4df;margin:8px 0}
 @media(max-width:1040px){.inspector{grid-template-columns:1fr}.monitor{position:static;max-width:350px;margin:auto;width:100%}.crewRow{flex-wrap:wrap}}
+.queueLayout .line>span>button{white-space:normal;text-align:left;overflow-wrap:anywhere;width:100%}
+.queueLayout .line{padding:10px 0;gap:4px}
+.queueLayout{display:grid;grid-template-columns:minmax(165px,.72fr) minmax(340px,2fr) minmax(245px,1.1fr);gap:14px;align-items:start}
+.queueLayout section{padding:16px;min-width:0}
+.queueLayout summary,.person summary{font-size:13px;font-weight:600;cursor:pointer;margin:12px 0}
+.queueLayout h2{font-size:18px}
+.savedQueue{display:grid;gap:5px;width:100%;margin:10px 0;text-align:left;overflow-wrap:anywhere}
+button[aria-pressed=true]{color:#1642ae;border-color:#749af3;background:#edf4ff}
+.people{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:8px;max-height:420px;overflow:auto}
+.chip,.chip span{display:flex;align-items:center;gap:8px;text-align:left;overflow-wrap:anywhere;min-width:0}
+.chip span{display:block}.chip b{color:#1466df}.chip small{display:block;text-transform:none;letter-spacing:normal;font-weight:400}
+.chip img{border-radius:50%;width:38px;height:38px;flex:none}
+.person{min-width:0}.person>.chip{margin:10px 0}
+.compose,.miniCard{display:grid;gap:10px;margin:14px 0;padding:16px;border-radius:12px;background:#f2f6fb;overflow-wrap:anywhere}
+.phonePreview{position:sticky;top:8px;max-height:93vh}
+.inbox{display:grid;grid-template-columns:minmax(210px,1fr) minmax(300px,2.5fr);gap:16px}
+.chatList{max-height:580px;overflow:auto}.chatList button{width:100%;margin:3px 0;text-align:left}
+.chatLog{max-height:420px;overflow:auto}.chatLog p{white-space:pre-wrap}
+@media(max-width:1190px){.queueLayout{grid-template-columns:1fr}.phonePreview{position:static;max-height:none}.savedQueue{width:auto;display:inline-grid;margin:4px}}
+@media(max-width:860px){.inbox{grid-template-columns:1fr}.chatList{max-height:180px}}

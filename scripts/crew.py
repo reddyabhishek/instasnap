@@ -197,7 +197,7 @@ def rollout():
         release=home/'releases'/sys.argv[2]
         run('shasum','-a','256','-c','SHA256SUMS',cwd=release)
         info=json.loads((release/'version.json').read_text())
-        if info['schema']!=1 or info['api']!=1 or (release/'compose.yaml').read_bytes()!=Path('compose.yaml').read_bytes():
+        if info['schema'] not in (1,2) or info['api']!=1 or (release/'compose.yaml').read_bytes()!=Path('compose.yaml').read_bytes():
             sys.exit("Compatibility review required")
         target=info['image']
         if output('docker','image','inspect','--format','{{index .Config.Labels "org.opencontainers.image.revision"}}',target)!=info['commit']:
@@ -210,6 +210,8 @@ def rollout():
         return ref
     if (home/'shoot.lock').exists() or sql('SELECT run IS NULL FROM project')!='t':
         sys.exit('Shoot lock or take active')
+    if sql("SELECT to_regclass('public.playback') IS NOT NULL")=='t' and sql('SELECT EXISTS(SELECT 1 FROM playback WHERE ended IS NULL)')=='t':
+        sys.exit('End playback first')
     if current==target:
         ready()
         return

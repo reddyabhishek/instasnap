@@ -189,8 +189,12 @@ import java.io.File
             }
         }else if(m.world.uid!=""&&route in listOf("Messages","Requests")){
             Conversations(m,messages)
-        }else if(route=="Messages"){
+        }else if(route=="Messages"||route=="Requests"){
+            val requests=messages.filter{it.optBoolean("request")}.map{it.s("author")}.toSet()
+            if(requests.isNotEmpty()&&route=="Messages")Action("Requests · "+requests.size){m.go("Requests")}
             val people=messages.reversed().map{if(it.s("author")==m.me)it.s("to")else it.s("author")}.distinct()
+                .filter{(it in requests)==(route=="Requests")}
+                .sortedByDescending{id->messages.any{it.optBoolean("pinned")&&(it.s("author")==id||it.s("to")==id)}}
             LazyColumn{
                 if(people.isEmpty())item{Action("Start a conversation"){m.panel("New message")}}
                 items(people){id->
@@ -208,6 +212,11 @@ import java.io.File
                     Action("Accept"){m.perform("accept",who)}
                     Action("Delete",Red){m.perform("delete",who);m.back()}
                 }
+            }
+            val request=rows.firstOrNull{it.optBoolean("request")}
+            if(request!=null)Row{
+                Action("Accept"){m.act("cardAction","id" to request.uid,"verb" to "Confirm")}
+                Action("Delete",Red){m.act("cardAction","id" to request.uid,"verb" to "Delete");m.back()}
             }
             if(person.optLong("typingUntil")>m.pulse)Text("Typing…",Modifier.padding(start=16.dp),color=Grey)
             else if(person.s("lastSeen")!="")Text(person.s("lastSeen"),Modifier.padding(start=16.dp),color=Grey)
