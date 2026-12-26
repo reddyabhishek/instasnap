@@ -4,7 +4,7 @@ import {db,token,matches,type Query} from './db.ts'
 import {id,empty,type Row} from '../../packages/contracts/core.ts'
 import {mainTypes,batch} from '../../packages/contracts/queue.ts'
 import {apply} from './actions.ts'
-import {advance,acknowledge,manage,report} from './playback.ts'
+import {advance,acknowledge,manage,report,presentCards} from './playback.ts'
 import {library} from './library.ts'
 import {recover} from './access.ts'
 
@@ -57,7 +57,15 @@ try{
  const draft={op:'saveQueue',title:'Test',target:viewer,device,rows,timing:{low:2,high:2}}
  const saved=await admin(draft)
  const play={op:'playQueue',id:saved.id}
+ for(const field of ['permission','channel']){
+   await q('UPDATE receiver SET '+field+'=false')
+   await assert.rejects(manage(q,p,owner,play,at),/Enable notifications/)
+   await q('UPDATE receiver SET '+field+'=true')
+ }
+ await assert.rejects(manage(q,p,owner,play,at+5000),/Connection lost/)
+ assert.equal(await report(q,p.id),null)
  const run=(await manage(q,p,owner,play,at)).id
+ await assert.rejects(manage(q,p,{role:'operator',id:id()},{op:'queueControl',command:'Stop',run},at))
  assert.equal((await manage(q,p,owner,play,at)).id,run)
  const phone={device,id:viewer}
  for(let i=1;i<=6;i++){
@@ -74,7 +82,10 @@ try{
    if(i===2){
      Object.assign(c,{verb:'Follow back'})
      await ack('action');await ack('action')
-     assert.equal(p.state.edges.length,1)
+     assert.equal(p.state.edges.length,0)
+     const phoneView=structuredClone(p.state)
+     presentCards(phoneView,viewer)
+     assert.equal(phoneView.edges.filter(e=>e.author===viewer&&e.kind==='follow').length,1)
    }
  }
  assert.equal((await report(q,p.id))!.status,'Complete')

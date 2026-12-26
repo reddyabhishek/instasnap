@@ -83,7 +83,7 @@ function App(){
    try{
      const r=await api('/admin/actions',payload,{'Idempotency-Key':key.current})
      last.current='';dirty.current=false;editRev.current=''
-     msg(r.code?'Pairing code  '+r.code+'  ·  valid for 10 minutes':r.count!=null?r.count+(b.op==='validate'||b.dry?' validated':' saved'):'Saved')
+     msg(r.code?'Pairing code  '+r.code+'  ·  valid for 10 minutes':r.count!=null?r.count+(b.op==='validate'||r.validated||b.dry?' validated':' saved'):'Saved')
      await load();return r
    }catch(e){msg(String(e))}finally{wait(false)}
  }

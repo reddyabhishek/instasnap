@@ -5,7 +5,7 @@ import {empty,id,value,type Row} from '../packages/contracts/core.ts'
 import {catalogue} from '../packages/contracts/director.ts'
 import {schedule,resolveQueue,batch,mainTypes,stories} from '../packages/contracts/queue.ts'
 import {library,materialize,fill,starters,totals} from '../services/api/library.ts'
-import {stage,cardAction} from '../services/api/playback.ts'
+import {stage,cardAction,presentCards} from '../services/api/playback.ts'
 import {sha} from '../services/api/secrets.ts'
 import {pinOK} from '../services/api/access.ts'
 
@@ -64,7 +64,10 @@ test('All nineteen notification routes, linked comment and stale action isolatio
    assert.ok(card.destination)
    if(type==='follow'){
      cardAction(p,card.id,'Follow back');cardAction(p,card.id,'Follow back')
-     assert.equal(p.state.edges.length,1)
+     assert.equal(p.state.edges.length,0)
+     const phoneView=structuredClone(p.state)
+     presentCards(phoneView,target)
+     assert.equal(phoneView.edges.filter(e=>e.author===target&&e.kind==='follow').length,1)
      p.run.playback=id()
      assert.throws(()=>cardAction(p,card.id,'Follow back'));p.run.playback=x.id
    }

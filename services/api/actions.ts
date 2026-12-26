@@ -60,6 +60,13 @@ export async function apply(q:Query,p:Row,u:Row,b:Row,bytes?:Buffer):Promise<Row
     materialize(p,[b.ref,...(Array.isArray(b.to)?b.to:[b.to])])
   }
   if(admin&&op==='message'&&b.viewer)starters(p,b.viewer)
+  if(!admin&&r?.playback&&op==='edge'&&b.kind==='follow'){
+    const n=s.alerts.find(n=>n.author===b.ref&&n.to===u.id&&n.nativeRun===r.playback&&['follow','mutual','accepted','suggested'].includes(n.type))
+    if(n&&!s.edges.some(e=>e.kind==='follow'&&e.author===u.id&&e.ref===b.ref)){
+      n.following=!!b.on
+      return {}
+    }
+  }
   if(op==='cardAction'){
     check(!admin&&r?.target===u.id&&get(s.alerts,b.id).to===u.id,'Unavailable',403)
     cardAction(p,b.id,b.verb);return {}

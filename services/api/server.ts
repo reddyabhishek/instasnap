@@ -1,6 +1,6 @@
 import {accessRoutes,fresh} from './access.ts'
 import {library,starters} from './library.ts'
-import {queues,receiving,report} from './playback.ts'
+import {queues,receiving,report,presentCards} from './playback.ts'
 import {page,revision} from './director.ts'
 import {resolveWorld} from '../../packages/contracts/director.ts'
 import {exportBundle,importBundle} from './portable.ts'
@@ -244,6 +244,7 @@ for(const admin of [true,false]){
         delete state.settings.directorDefaults
         result.assets=await q("SELECT id,video,versions FROM asset WHERE status='ready' AND id=ANY($1::uuid[])",[[...ids]])
       }
+      if(!admin&&run)presentCards(state,u.id,result.view)
       return result
     })
   })

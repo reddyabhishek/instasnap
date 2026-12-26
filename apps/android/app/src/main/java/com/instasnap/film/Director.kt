@@ -31,7 +31,7 @@ fun Model.staged(id:String)=id.startsWith("crowd:")||contact(id)!=null||world.li
 fun Model.relationship(id:String)=view.row("relationships").row(id)
 fun Model.followLabel(id:String)=when{
     edge("follow",id)->"Following"
-    relationship(id).optBoolean("follows")->"Follow back"
+    relationship(id).optBoolean("follows")||rows("edges").any{it.has("nativeRun")&&it.s("author")==id&&it.s("kind")=="follow"&&it.s("ref")==me}->"Follow back"
     else->"Follow"
 }
 fun Model.threadRows(who:String):List<J>{
@@ -40,7 +40,8 @@ fun Model.threadRows(who:String):List<J>{
         val out=raw.optBoolean("out")
         J(raw.toString()).put("author",if(out)me else who).put("to",if(out)who else me).put("read",true)
     }
-    return initial+view.list("sent").filter{it.s("to")==who||it.s("author")==who}
+    val live=rows("messages").filter{it.has("nativeRun")&&it.s("author")==who}
+    return (initial+view.list("sent").filter{it.s("to")==who||it.s("author")==who}+live).sortedBy{it.optLong("at")}
 }
 fun Model.badge(key:String)=view.row("badges").row(key).s("display")
 

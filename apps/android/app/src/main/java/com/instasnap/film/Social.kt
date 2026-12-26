@@ -223,7 +223,7 @@ import java.io.File
             else if(person.optBoolean("online"))Text("Active now",Modifier.padding(start=16.dp),color=Grey)
             LaunchedEffect(rows.size){
                 if(rows.isNotEmpty())list.scrollToItem(rows.lastIndex)
-                if(!staged&&rows.any{it.s("to")==m.me&&!it.optBoolean("read")})m.act("read","thread" to who)
+                if(rows.any{(!staged||it.has("nativeRun"))&&it.s("to")==m.me&&!it.optBoolean("read")})m.act("read","thread" to who)
             }
             LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal=12.dp),state=list){
                 itemsIndexed(rows){i,n->

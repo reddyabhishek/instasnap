@@ -41,6 +41,7 @@ export function Queues({d,save,msg,selection,select,advanced}:any){
  const posts=d.state.posts.filter(p=>p.author===target&&!p.archived&&!p.hidden)
  const playing=d.playback&&!d.playback.ended?d.playback:null
  const [pool,pickPool]=useState<string[]>([]),[chosen,pickPosts]=useState<string[]>([])
+ const [weights,weight]=useState<Row>({})
  const [seed,roll]=useState(id)
  useEffect(()=>{const t=setInterval(()=>tick(Date.now()),500);return()=>clearInterval(t)},[])
  useEffect(()=>{select({...selection,incoming:null,queue:{...draft,target,device},target,device})},[draft])
@@ -64,7 +65,12 @@ export function Queues({d,save,msg,selection,select,advanced}:any){
  const generate=(i=-1)=>{
    try{
      const key=id(),people=sources.filter(x=>!pool.length||pool.includes(x.id)),targets=eligible.filter(p=>!chosen.length||chosen.includes(p.id))
-     const made=batch(i<0?Number(quantity):1,i<0?types:[proposed[i].type],people.map(x=>x.id),targets.map(p=>p.id),lines.split('\n').filter(x=>x.trim()),key,i<0?rows:[...rows,...proposed.filter((_,j)=>j!==i)])
+     const mix=types.flatMap(t=>{
+       const n=Number(weights[t]??1)
+       if(!Number.isInteger(n)||n<1||n>10)throw Error('Use weights from 1 to 10')
+       return Array(n).fill(t)
+     })
+     const made=batch(i<0?Number(quantity):1,i<0?mix:[proposed[i].type],people.map(x=>x.id),targets.map(p=>p.id),lines.split('\n').filter(x=>x.trim()),key,i<0?rows:[...rows,...proposed.filter((_,j)=>j!==i)])
      roll(key);preview(i<0?made:proposed.map((x,j)=>i===j?made[0]:x))
    }catch(e){msg(String(e))}
  }
@@ -97,6 +103,7 @@ export function Queues({d,save,msg,selection,select,advanced}:any){
  <details><summary>Generate multiple</summary>
  <Field name="Quantity" value={quantity} set={number}/>
  {mainTypes.map(t=><Toggle key={t} name={t} on={types.includes(t)} set={on=>mix(on?[...types,t]:types.filter(k=>k!==t))}/>)}
+ <details><summary>Mix weights</summary><div className="form">{types.map(t=><Field key={t} name={t+' weight'} type="number" value={weights[t]??1} set={v=>weight({...weights,[t]:v})}/>)}</div></details>
  <label>Sender pool · all by default<select multiple value={pool} onChange={e=>pickPool(Array.from(e.target.selectedOptions,o=>o.value))}>{opts(sources)}</select></label>
  <label>Posts · all by default<select multiple value={chosen} onChange={e=>pickPosts(Array.from(e.target.selectedOptions,o=>o.value))}>{opts(eligible)}</select></label>
  <Field name="Approved lines" type="textarea" value={lines} set={text}/>
@@ -106,7 +113,7 @@ export function Queues({d,save,msg,selection,select,advanced}:any){
  <details><summary>Timing in seconds</summary><div className="form">{['lead','low','high'].map((k,i)=><Field key={k} name={['Lead-in','Shortest gap','Longest gap'][i]} type="number" value={draft.timing[k]} set={v=>patch({timing:{...draft.timing,[k]:Number(v)}})}/>)}</div>
  <button onClick={()=>patch({seed:id()})}>New timing</button><button onClick={()=>update([...rows].map(r=>({r,n:Math.random()})).sort((a,b)=>a.n-b.n).map(x=>x.r))}>Shuffle</button></details>
  <h3>{rows.length} events · {time(offsets.at(-1)?.offset||0)}</h3>{warning}
- <Order rows={rows} set={update} label={r=><button onClick={()=>{set(r);edit(rows.indexOf(r))}}>{describe(r)} · +{offsets[rows.indexOf(r)]?.gap}s</button>}/>
+ <Order rows={rows} set={update} label={r=><><button onClick={()=>{set(r);edit(rows.indexOf(r))}}>{describe(r)} · +{offsets[rows.indexOf(r)]?.gap}s</button><button disabled={!author||rows.length>=200} onClick={()=>{const i=rows.indexOf(r);update([...rows.slice(0,i),{...row,author},...rows.slice(i)])}}>Insert draft above</button></>}/>
  <footer><button onClick={()=>update(undo)}>Undo</button><button onClick={()=>commit()}>Save queue</button>
  <button onClick={()=>patch({series:undefined,previous:undefined,title:draft.title+' copy'})}>Duplicate queue</button>
  {draft.previous&&<button onClick={()=>confirm('Archive this queue?')&&commit(true)}>Archive queue</button>}</footer>

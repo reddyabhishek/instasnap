@@ -24,6 +24,8 @@ For a sole owner who cannot sign in, use an authenticated maintenance session on
 
 ```bash
 set +x
+cd /opt/instasnap
+export SHOOT_HOST="$(cat hostname)" APP_IMAGE="instasnap:$(cat current/revision)"
 read -rs -p 'New owner password (12 or more characters) ' replacement
 printf '\n'
 printf '%s' "$replacement" | docker compose -p instasnap-shoot --env-file db.env -f current/compose.yaml exec -T api node services/api/migrate.ts recover-owner OWNER_LOGIN

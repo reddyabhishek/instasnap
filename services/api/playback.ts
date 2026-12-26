@@ -25,7 +25,7 @@ function freeze(b:Row,now:number,reason:string){
 async function ready(q:Query,p:Row,actor:string,device:string,now:number){
  const [d]=await q('SELECT r.* FROM receiver r JOIN device d ON d.id=r.device AND r.actor=d.actor WHERE d.project=$1 AND d.id=$2 AND d.actor=$3 AND NOT d.revoked',[p.id,device,actor])
  check(d,'Install the current APK and start receiving on the assigned phone')
- check(!d.problem,d.problem)
+ check(d.permission&&d.channel&&!d.problem,d.problem||'Enable notifications on the phone')
  check(now-Number(d.seen)<4000&&Number(d.deadline)>now,'Connection lost. Restart receiving on the phone')
  return d
 }
@@ -83,7 +83,7 @@ export async function manage(q:Query,p:Row,u:Row,c:Row,now=Date.now()){
        check(e.asset?.versions[e.picture?'poster':'small'],'Row '+(i+1)+' · Prepare artwork')
      }
    }
-   if(c.op==='checkQueue')return {count:rows.length}
+   if(c.op==='checkQueue')return {count:rows.length,validated:true}
    const run=id()
    if(!p.run&&!test){
      const config={target,primary:device,devices:[device],route:'Home',cues:[],nativeOnly:true}
@@ -157,6 +157,30 @@ export async function advance(q:Query,p:Row,now:number){
  }
  await persist(q,p,'playback')
 }
+// Project staged relationships into the phone response only. No account or graph mutation.
+export function presentCards(state:Row,viewer:string,view?:Row){
+ const seen=new Set(state.edges.map(e=>[e.author,e.kind,e.ref].join('/')))
+ for(const n of state.alerts){
+   if(!n.nativeRun||n.hidden||n.to!==viewer)continue
+   const who=n.author
+   function edge(author:string,kind:string,ref:string){
+     const k=[author,kind,ref].join('/')
+     if(seen.has(k))return
+     seen.add(k)
+     state.edges.push({id:n.id+'-'+kind+'-'+author,author,kind,ref,at:n.at,nativeRun:n.nativeRun})
+   }
+   if(n.type==='repost')edge(who,'repost',n.post)
+   const follows=['follow','mutual'].includes(n.type)||n.type==='request'&&n.resolved==='Confirm'
+   const following=n.following??['mutual','accepted'].includes(n.type)
+   if(follows)edge(who,'follow',viewer)
+   if(following)edge(viewer,'follow',who)
+   if(view&&(follows||following)){
+     const rel=view.relationships[who]??={}
+     if(follows)rel.follows=true
+     if(following)rel.following=true
+   }
+ }
+}
 export function cardAction(p:Row,event:string,verb:string){
  const s=p.state,n=get(s.alerts,event)
  check(n.nativeRun&&n.nativeRun===p.run?.playback,'Expired notification',409)
@@ -164,8 +188,7 @@ export function cardAction(p:Row,event:string,verb:string){
  n.read=true
  if(verb==='Follow back'){
    check(n.type==='follow','Action unavailable')
-   if(!s.edges.some(e=>e.author===n.to&&e.kind==='follow'&&e.ref===n.author))
-     s.edges.push({id:id(),kind:'follow',author:n.to,ref:n.author,at:Date.now(),nativeRun:n.nativeRun})
+   n.following=true
  }else{
    check(['request','messageRequest'].includes(n.type)&&['Confirm','Delete'].includes(verb),'Action unavailable')
    if(!n.resolved){
@@ -179,10 +202,10 @@ export async function acknowledge(q:Query,p:Row,u:Row,c:Row,op:string,now:number
  const x=await live(q,p)
  check(x&&x.id===c.run&&x.device===u.device&&x.actor===u.id&&x.epoch===p.epoch&&+c.epoch===p.epoch&&x.body.limit>now,'Expired notification',409)
  const [event]=await q('SELECT * FROM card WHERE run=$1 AND event=$2',[x.id,c.id])
- check(event&&!event.receipts.skipped,'Unknown notification',409)
+ check(event&&!event.receipts.skipped&&!event.receipts.cancelled,'Unknown notification',409)
  const b=x.body,r=event.receipts
  if(op==='action'){
-   check(c.verb==='open'||event.detail.actions.includes(c.verb),'Action unavailable')
+   check((r.posted||b.claim&&b.waiting===c.id)&&(c.verb==='open'||event.detail.actions.includes(c.verb)),'Action unavailable')
    if(!r[c.verb]){
      if(!b.test)cardAction(p,c.id,c.verb)
      else await endPlayback(q,p,x,now,'Test acknowledged')
@@ -193,12 +216,13 @@ export async function acknowledge(q:Query,p:Row,u:Row,c:Row,op:string,now:number
    check(c.lease===b.lease,'Expired receiver',409)
    if(op==='claim'){
      if(b.status!=='Playing'||b.waiting!==c.id||now-b.sent>4000||b.claim)return {ok:false}
+     check((await ready(q,p,x.actor,x.device,now)).lease===b.lease,'Receiver changed',409)
      b.claim=now;r.received=c.received
    }else if(b.waiting===c.id){
      check(b.claim||c.failure,'No delivery grant')
      for(const k of ['received','attempt','monotonic','posted'])if(Number.isSafeInteger(c[k]))r[k]=c[k]
      r.active=c.active===true
-     if(!r.posted||c.failure){r.failure='Delivery unknown or unavailable';freeze(b,now,r.failure)}
+     if(!r.posted||c.failure){r.failure=['Check permission, network and artwork','Android rejected the notification'].includes(c.failure)?c.failure:'Delivery unknown or unavailable';freeze(b,now,r.failure)}
      else{
        b.waiting=null;b.claim=null;b.index++
        if(b.index===b.rows.length)b.status='Complete'
@@ -215,7 +239,7 @@ export function receiving(app:any,auth:any){
  app.post(path,async req=>{
    const u=await auth(req,false),c=req.body,now=Date.now()
    check(c.actor===u.id&&Number.isFinite(c.remaining)&&c.remaining>0,'Session ended',410)
-   const issue=!c.permission?'Enable notifications':!c.channel?'Enable Live notifications':Math.abs(now-c.clock)>30000?'Synchronise phone clock':''
+   const issue=!Number.isSafeInteger(c.clock)?'Check phone clock':!c.permission?'Enable notifications':!c.channel?'Enable Live notifications':Math.abs(now-c.clock)>30000?'Synchronise phone clock':''
    return transaction(async q=>{
      await q(`INSERT INTO receiver(device,actor,lease,seen,deadline,problem,permission,channel)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(device) DO UPDATE SET actor=excluded.actor,lease=excluded.lease,

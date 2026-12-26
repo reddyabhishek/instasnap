@@ -198,6 +198,7 @@ class Model(val activity:MainActivity,val scope:CoroutineScope){
     }
     fun toggle(kind:String,item:String,on:Boolean=!edge(kind,item)){
         when{
+            kind=="follow"&&rows("alerts").any{it.s("nativeRun").isNotEmpty()&&it.s("author")==item&&it.s("type") in listOf("follow","mutual","accepted","suggested")}->act("edge","kind" to kind,"ref" to item,"on" to on)
             kind=="follow"&&(item.startsWith("crowd:")||relationship(item).length()>0)->perform("follow",item,on)
             kind=="commentLike"&&item.startsWith("comment:")->perform("commentLike",item,on)
             else->act("edge","kind" to kind,"ref" to item,"on" to on)
