@@ -1,5 +1,4 @@
 // datetime-local contains wall time only. Both the editor and Android use the project zone.
-const clocks=new Map<string,Intl.DateTimeFormat>()
 export function storyInput(at:number,zone:string){
  if(!Number.isFinite(at))return ''
  if(!clocks.has(zone))clocks.set(zone,new Intl.DateTimeFormat('en-GB',{
@@ -26,3 +25,5 @@ export function parseStory(input:string,zone:string){
  }
  return NaN
 }
+
+const clocks=new Map<string,Intl.DateTimeFormat>()
