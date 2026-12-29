@@ -71,12 +71,13 @@ export function resolveQueue(s:State,draft:Row,now:number){
    if(type==='reply')check(v.comments.some(c=>c.id===parent&&c.ref===p?.id&&!c.parent),label+'Choose a top-level comment')
    const text=existing?.text||str(r.text,2200)
    if(needsText.includes(type))check(text.trim(),label+'Enter content')
+   if(r.storyAt!==undefined)check(type==='message'&&Number.isSafeInteger(r.storyAt)&&Number.isFinite(new Date(r.storyAt).getTime()),label+'Check message story time')
    const group=type==='groupLikes'||type==='groupFollows'
    const count=Number(r.count||3)
    check(!group||Number.isSafeInteger(count)&&count>=2&&count<=1000000000,label+'Check group count')
    const sample=group?[author,...v.profiles.filter(x=>x.id!==author&&x.id!==target).slice(0,Math.min(count-1,9)).map(x=>x.id)]:[]
    const wording=(group?'and '+(count-1).toLocaleString('en-US')+' others ':'')+catalogue[type]
-   return {author,type,post:picture?p!.id:'',image:picture?p!.assets[0]:sender.avatar||'',picture,expired,
+   return {author,type,storyAt:r.storyAt,post:picture?p!.id:'',image:picture?p!.assets[0]:sender.avatar||'',picture,expired,
       existing:existing?.id,parent:type==='reply'?parent:undefined,title:sender.name||sender.username,text,sample,
       body:wording+(text?' · '+text:''),gap:r.gap?Number(r.gap):undefined,contribute:r.contribute!==false,count}
  })

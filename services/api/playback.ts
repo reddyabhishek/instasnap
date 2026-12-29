@@ -120,7 +120,7 @@ export async function manage(q:Query,p:Row,u:Row,c:Row,now=Date.now()){
  return {}
 }
 export function stage(p:Row,x:Row,e:Row,now:number){
- const s=p.state,at=story(p.run,now),to=x.actor
+ const s=p.state,at=e.storyAt??story(p.run,now),to=x.actor
  const c:Row={...e,...cardRoute(e),project:p.id,actor:to,device:x.device,epoch:p.epoch,run:x.id,actions:[]}
  if(e.test)return c
  if(e.type==='follow'&&!s.edges.some(a=>a.kind==='follow'&&a.author===to&&a.ref===e.author))c.actions=['Follow back']
