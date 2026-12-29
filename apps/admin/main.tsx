@@ -1,3 +1,4 @@
+import {parseStory,storyLabel} from './story-time.ts'
 import {Access,Phones} from './access.tsx'
 import {Queues,cast,PostChoice,Person} from './queues.tsx'
 import {Bots,Totals,Publish,Inbox} from './library.tsx'
@@ -100,7 +101,8 @@ function Manager({page,d,save,msg,load,selection:choiceState,select:chooseState,
  const [tab,showTab]=useState(page===1&&location.hash.toLowerCase().includes('crowd')?'Manage packs':'')
  const [legacy,toggle]=useState(false)
  const [limit,moreComments]=useState(30)
- const s=d.state
+ const s=d.state,zone=s.settings.zone
+ const historyTime=(input:string)=>parseStory(input,zone)
  const [q,filter]=useState(''),[x,set]=useState<Row>({}),[name,select]=useState('Home'),[detail,show]=useState(''),[person,choose]=useState(''),[extra,more]=useState<Row>({})
  const f=fields(x,set),g=fields(extra,more)
  const lookup=(rows,key)=>rows.find(r=>r.id===key)
@@ -164,12 +166,12 @@ function Manager({page,d,save,msg,load,selection:choiceState,select:chooseState,
   <Order rows={rows} set={entries=>set({...x,entries})} label={r=>{const p=lookup(s.posts,r.post);return p?<><img src={media(p.assets[0])}/> {user(p.author)} · {p.caption}</>:'Unavailable'}}/>
   <footer>{[false,true].map(publish=><button key={String(publish)} className={publish?'primary':''} onClick={()=>apply('feed',{name,entries:rows,loop,publish})}>{publish?'Publish':'Save draft'}</button>)}<button onClick={()=>save({op:'apply'})}>Apply now</button></footer></section><p>Published version · {live?.id||'None'}</p></>
  }
- if(page===4)return <><button onClick={()=>toggle(false)}>Back to inbox</button><section><div className="form">{f('author','From',profiles)}{f('to','To',profiles)}{f('text','Message',null,'textarea')}{f('when','Historical time',null,'datetime-local')}{f('seq','Sequence')}{f('asset','Attachment',opts(assets))}{f('ref','Share post',posts)}</div>
- <Toggle name="Already read" on={x.read} set={v=>set({...x,read:v})}/><button className="primary" onClick={()=>apply('message',{...x,history:!!x.when,at:x.when?Date.parse(x.when):undefined,silent:!!x.when})}>Send</button><button onClick={()=>set({...x,to:x.author,author:x.to})}>Swap participants</button></section>
+ if(page===4)return <><button onClick={()=>toggle(false)}>Back to inbox</button><section><div className="form">{f('author','From',profiles)}{f('to','To',profiles)}{f('text','Message',null,'textarea')}{f('when','Historical time · '+zone,null,'datetime-local')}{f('seq','Sequence')}{f('asset','Attachment',opts(assets))}{f('ref','Share post',posts)}</div>
+ <Toggle name="Already read" on={x.read} set={v=>set({...x,read:v})}/><button className="primary" disabled={!!x.when&&!Number.isFinite(historyTime(x.when))} onClick={()=>apply('message',{...x,history:!!x.when,at:x.when?historyTime(x.when):undefined,silent:!!x.when})}>Send</button><button onClick={()=>set({...x,to:x.author,author:x.to})}>Swap participants</button></section>
  <div className="form">{query}{choice}{g('recipient','Recipient',profiles)}{g('after','After',null,'datetime-local')}{g('before','Before',null,'datetime-local')}</div>
  <button onClick={()=>save({...x,op:'share',to:[x.to]})}>Share post as sender</button>
- {person&&<section><h2>Conversation preview · {user(person)}</h2>{s.messages.filter(m=>!m.archived&&!m.hidden&&(m.to===person||m.author===person)&&(!extra.recipient||[m.author,m.to].includes(extra.recipient))).sort((a,b)=>a.at-b.at||a.seq-b.seq).map(m=><p className={m.author===person?'outgoing':'incoming'} key={m.id}>{m.text||'Attachment'}</p>)}</section>}
- <Grid columns={['Story date','From','To','Message','Read','']} rows={s.messages.filter(m=>!m.archived&&find(m)&&(!extra.recipient||m.to===extra.recipient)&&(!extra.after||m.at>=Date.parse(extra.after))&&(!extra.before||m.at<=Date.parse(extra.before))&&(!person||person===m.to||person===m.author)).sort((a,b)=>a.at-b.at||a.seq-b.seq||a.id.localeCompare(b.id)).map(m=>[new Date(m.at).toLocaleString(),user(m.author),user(m.to),m.text||m.asset||m.ref,m.read?'Yes':'No',<>{visibility('messages',m)}{archive('messages',m)}</>])}/></>
+ {person&&<section><h2>Conversation preview · {user(person)}</h2>{s.messages.filter(m=>!m.archived&&!m.hidden&&(m.to===person||m.author===person)&&(!extra.recipient||[m.author,m.to].includes(extra.recipient))).sort((a,b)=>a.at-b.at||a.seq-b.seq||a.id.localeCompare(b.id)).map(m=><p className={m.author===person?'outgoing':'incoming'} key={m.id}>{m.text||'Attachment'} · {storyLabel(m.at,zone)}</p>)}</section>}
+ <Grid columns={['Story date · '+zone,'From','To','Message','Read','']} rows={s.messages.filter(m=>!m.archived&&find(m)&&(!extra.recipient||m.to===extra.recipient)&&(!extra.after||m.at>=historyTime(extra.after))&&(!extra.before||m.at<=historyTime(extra.before))&&(!person||person===m.to||person===m.author)).sort((a,b)=>a.at-b.at||a.seq-b.seq||a.id.localeCompare(b.id)).map(m=>[storyLabel(m.at,zone),user(m.author),user(m.to),m.text||m.asset||m.ref,m.read?'Yes':'No',<>{visibility('messages',m)}{archive('messages',m)}</>])}/></>
  if(page===6)return <Studio {...{d,save,msg,page}}/>
  if(page===7)return <><Phones {...{d,save,selection:choiceState,select:chooseState}}/><details><summary>Legacy pairing</summary><section>{f('label','Device label')}<button className="primary" onClick={()=>apply('pair')}>Generate pairing code</button></section></details>{devices}<h2>Native delivery</h2>{d.push?<div className="form">{g('id','Phone',opts(d.devices))}{g('alert','Existing notification',opts(s.alerts))}<button onClick={()=>save({...extra,op:'pushTest'})}>Rehearse push</button></div>:<p>Native push not configured</p>}<Grid columns={['ID','State','UTC']} rows={(d.delivery||[]).map(a=>[a.id,a.status,a.created])}/></>
  if(page===8){

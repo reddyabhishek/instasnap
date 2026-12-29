@@ -13,3 +13,7 @@ Owner-only GET /admin/bundle streams an uncompressed TAR with checksummed schema
 GET /admin/records/{table} accepts profiles, posts, comments, messages, alerts, edges or feeds. Pass the next token as after. Pages default to 30 and cap at 100. A concurrent change invalidates the revision-bound cursor with 409. For an edit conflict, the fields object describes differing current and proposed fields on the edited row where available.
 
 Scene configurations use queue=true for finite standalone runs. A prepare or reset returns the epoch and run ID. The handset verifies the manifest files, then echoes the manifest digest and epoch on heartbeat. The server checks this acknowledgement before arming. A quiet rehearsal sets rehearsal=true on prepare. Use preview with the archived take ID to request promotion candidates and promote with selected entity IDs and title to create a separate baseline.
+
+### Message history corrections
+
+Use POST /api/v1/admin/actions with the normal operator session, revision and idempotency key. For op conversation, send viewer and the individual message id. Send deleteMessage true by itself to archive that single row for both participants, or send text and/or at to correct the row. The archive flag still archives the entire thread. End the take before editing. Saved at values are UTC epoch milliseconds, entered and shown in the project time zone. Corrections leave created unchanged. For a queued message, optional storyAt sets its story timestamp independently of the delivery offset. Omit it to use the playback clock.

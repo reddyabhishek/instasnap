@@ -202,7 +202,8 @@ export function visible(s:State,user:string,now:number,versions:Row={}){
   const posts=s.posts.filter(p=>ids.has(p.author)&&!p.archived&&!p.hidden&&(p.kind!=='Story'||p.at+86400000>now))
   const refs=new Set(posts.map(p=>p.id))
   const messages=s.messages.filter(m=>!m.archived&&!m.hidden&&(m.to===user||m.author===user)).sort((a,b)=>a.at-b.at||a.seq-b.seq||a.id.localeCompare(b.id))
+  const removed=new Set(s.messages.filter(m=>m.to===user&&(m.archived||m.hidden)).map(m=>m.id))
   return {profiles,posts,comments:s.comments.filter(c=>refs.has(c.ref)&&!c.archived&&!c.hidden),messages,
     edges:s.edges.filter(e=>e.author===user||e.kind==='follow'||e.kind==='repost'||(e.kind==='storyView'&&posts.some(p=>p.id===e.ref&&p.author===user))),
-    alerts:s.alerts.filter(n=>n.to===user&&!n.hidden),feeds:s.feeds.filter(f=>!f.draft&&(versions[f.name]||s.settings.published[f.name])===f.id),settings:s.settings}
+    alerts:s.alerts.filter(n=>n.to===user&&!n.hidden&&(n.type!=='message'||!removed.has(n.ref))),feeds:s.feeds.filter(f=>!f.draft&&(versions[f.name]||s.settings.published[f.name])===f.id),settings:s.settings}
 }

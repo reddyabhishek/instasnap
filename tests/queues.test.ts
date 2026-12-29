@@ -93,3 +93,15 @@ test('Batches enforce capacity, pools, and bounded repeatable random timing',()=
  assert.ok(times.slice(1).every(t=>t.gap>=4&&t.gap<=12))
  assert.ok(pinOK('0368',4)&&!pinOK('0368',6)&&!pinOK('123456',6))
 })
+
+test('Message story date overrides playback date without affecting dispatch offsets',()=>{
+ const {p,viewer,bots}=fixture(),target=viewer.id,device=id(),now=Date.now()
+ const row={type:'message',author:bots[0].id,text:'A dated message',storyAt:12345}
+ const make=r=>resolveQueue(p.state,{target,device,rows:[r],title:'History'},now)
+ const saved=make(row)
+ const e=schedule(make(saved.rows[0]).rows,{},'stable')[0]
+ assert.equal(e.offset,2000)
+ stage(p,{id:id(),actor:target,device},{...e,id:id()},now)
+ assert.equal(p.state.messages[0].at,row.storyAt)
+ assert.throws(()=>make({...row,storyAt:'yesterday'}))
+})

@@ -93,7 +93,20 @@ export async function curate(q:Query,p:Row,b:Row){
  if(b.op==='conversation'){
    if(b.viewer)starters(p,b.viewer)
    const row=get(s.messages,b.id)
-   if(b.text!==undefined)row.text=str(b.text,4000,true)
+   if(b.viewer)check(row.author===b.viewer||row.to===b.viewer,'Choose a message in this inbox')
+   if(b.deleteMessage===true){
+     check(!b.archive&&b.pin==null&&b.text===undefined&&b.at===undefined,'Delete one message at a time')
+     row.archived=true
+     return {}
+   }
+   if(b.at!==undefined){
+     check(Number.isSafeInteger(b.at)&&Number.isFinite(new Date(b.at).getTime()),'Invalid story date')
+     row.at=b.at
+   }
+   if(b.text!==undefined)row.text=str(b.text,4000,!row.ref&&!row.asset)
+   if(b.at!==undefined||b.text!==undefined)for(const n of s.alerts){
+     if(n.type==='message'&&n.ref===row.id){n.at=row.at;n.text=row.text}
+   }
    for(const m of s.messages)if(m.author===row.author&&m.to===row.to||m.to===row.author&&m.author===row.to){
      if(b.pin!=null)m.pinned=!!b.pin
      if(b.archive)m.archived=true

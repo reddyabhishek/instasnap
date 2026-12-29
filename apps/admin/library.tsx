@@ -4,6 +4,7 @@ import {Person,cast,Chip,PostChoice} from './queues.tsx'
 import {comments} from '../../packages/contracts/crowd.ts'
 import {actual} from '../../packages/contracts/director.ts'
 import {id,type Row} from '../../packages/contracts/core.ts'
+import {parseStory,storyInput,storyLabel} from './story-time.ts'
 import {api,media} from './client.ts'
 
 export function Totals({d,a,policies={},set}:any){
@@ -68,6 +69,9 @@ export function Publish({d,x,set,msg}:any){
 export function Inbox({d,save,selection,select,queue}:any){
  const people=cast(d),[viewer,view]=useState(selection.view||selection.target||people[0]?.id),[other,chat]=useState(''),[draft,set]=useState<Row>({}),[size,count]=useState('18')
  const [out,swap]=useState(false),[edit,change]=useState<Row>({})
+ const zone=d.state.settings.zone
+ const locked=!!d.run||d.role==='viewer'
+ const openChat=id=>{if(id!==other){chat(id);change({});set({})}}
  const s=d.state,partner=m=>m.author===viewer?m.to:m.author
  const [preview,show]=useState<Row>({})
  React.useEffect(()=>{
@@ -76,27 +80,57 @@ export function Inbox({d,save,selection,select,queue}:any){
    return()=>{stale=true}
  },[viewer,d.revision])
  const extra=preview.viewer===viewer&&!s.settings.inboxes?.[viewer]&&!d.run?preview.rows:[]
- const history=[...s.messages,...extra].filter(m=>!m.hidden&&!m.archived&&(m.to===viewer||m.author===viewer)).sort((a,b)=>a.at-b.at||a.seq-b.seq)
+ const history=[...s.messages,...extra].filter(m=>!m.hidden&&!m.archived&&(m.to===viewer||m.author===viewer)).sort((a,b)=>a.at-b.at||a.seq-b.seq||a.id.localeCompare(b.id))
  const threads=Array.from(new Map<string,Row>(history.map(m=>[partner(m),m])).values()).sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)||b.at-a.at)
  const find=id=>people.find(x=>x.id===id)
  const rows=history.filter(m=>partner(m)===other),last=rows.at(-1),patch=v=>set({...draft,...v})
  const from=out?viewer:other,to=out?other:viewer
- return <><section><div className="form"><Person name="View inbox" rows={people} value={viewer} set={v=>{select({...selection,view:v});view(v);chat('');set({})}}/>
+ const when=draft.when?parseStory(draft.when,zone):undefined
+ const invalid=when!==undefined&&!Number.isFinite(when)
+ const editedAt=edit.when===edit.original?edit.at:parseStory(edit.when||'',zone)
+ async function remove(m:Row){
+   if(!confirm('Delete this one message from both sides of the chat? It will be archived.'))return
+   if(await save({op:'conversation',viewer,id:m.id,deleteMessage:true}))change({})
+ }
+ async function update(m:Row){
+   const fields:Row={}
+   if(edit.text!==edit.originalText)fields.text=edit.text
+   if(edit.when!==edit.original)fields.at=editedAt
+   if(await save({op:'conversation',viewer,id:m.id,...fields}))change({})
+ }
+ return <><section><div className="form"><Person name="View inbox" rows={people} value={viewer} set={v=>{select({...selection,view:v});view(v);chat('');set({});change({})}}/>
  <Field name="Starter conversations" items={['Off','15','16','17','18','19','20']} value={size} set={count}/>
  <div><button disabled={!viewer} onClick={()=>save({op:'inbox',id:viewer,count:Number(size)||0})}>{s.settings.inboxes?.[viewer]?'Refill':'Prepare inbox'}</button>
  <button disabled={!viewer} onClick={()=>confirm('Archive all visible chats for this profile?')&&save({op:'inbox',id:viewer,blank:true})}>Start empty</button></div></div></section>
  <div className="inbox"><section><h2>Inbox · {threads.length}</h2>
- <div className="chatList">{threads.map(m=><button key={m.id} aria-pressed={other===partner(m)} onClick={()=>chat(partner(m))}><Chip a={find(partner(m))}/><small>{m.pinned?'Pinned · ':''}{m.text?.slice(0,48)||'Attachment'}</small></button>)}</div></section>
- <section><Person name="Chat with" rows={people.filter(a=>a.id!==viewer)} value={other} set={chat}/>
+ <div className="chatList">{threads.map(m=><button key={m.id} aria-pressed={other===partner(m)} onClick={()=>openChat(partner(m))}><Chip a={find(partner(m))}/><small>{m.pinned?'Pinned · ':''}{m.text?.slice(0,48)||'Attachment'}</small></button>)}</div></section>
+ <section><Person name="Chat with" rows={people.filter(a=>a.id!==viewer)} value={other} set={openChat}/>
  {last&&<footer><button onClick={()=>save({op:'conversation',viewer,id:last.id,pin:!last.pinned})}>{last.pinned?'Unpin':'Pin chat'}</button><button onClick={()=>confirm('Archive this conversation?')&&save({op:'conversation',viewer,id:last.id,archive:true})}>Archive chat</button></footer>}
- <div className="chatLog">{rows.map(m=>edit.id===m.id?<div key={m.id}><Field name="Edit message" value={edit.text} set={text=>change({...edit,text})}/><button onClick={async()=>{if(await save({op:'conversation',viewer,id:m.id,text:edit.text}))change({})}}>Save edit</button></div>:<p key={m.id} className={m.author===viewer?'outgoing':'incoming'} onClick={()=>change(m)} title={new Date(m.at).toLocaleString()}>{m.text||'Attachment'} {m.ref&&'↗'}</p>)}</div>
+ {last&&<p className="chatHint">{locked?'History is read-only during a take or with viewer access.':'Select a message to edit it or change its date.'} Times in {zone}.</p>}
+ <div className="chatLog">{rows.map(m=>{
+   const start=()=>{const original=storyInput(m.at,zone);change({id:m.id,text:m.text,originalText:m.text,when:original,original,at:m.at})}
+   return <div key={m.id} className={'chatEntry'+(m.author===viewer?' mine':'')}>
+    {edit.id===m.id?<div className="messageEdit">
+     <Field name="Edit message" type="textarea" value={edit.text} set={text=>change({...edit,text})}/>
+     <Field name={'Edit story time · '+zone} type="datetime-local" step="1" value={edit.when} set={when=>change({...edit,when})}/>
+     {!Number.isFinite(editedAt)&&<p role="alert">Enter a valid date and time.</p>}
+     <button className="primary" disabled={locked||!Number.isFinite(editedAt)||(!m.ref&&!m.asset&&!edit.text?.trim())} onClick={()=>update(m)}>Save edit</button>
+     <button onClick={()=>change({})}>Cancel</button>
+    </div>:<button className={m.author===viewer?'outgoing':'incoming'} disabled={locked} onClick={start}>{m.text||'Attachment'} {m.ref&&'↗'}</button>}
+    <div className="messageTools"><time>{storyLabel(m.at,zone)}</time>
+     {edit.id!==m.id&&<button disabled={locked} onClick={start}>Edit</button>}
+     <button className="deleteMessage" disabled={locked} onClick={()=>remove(m)}>Delete message</button>
+    </div>
+   </div>
+ })}</div>
  <Toggle name="Write as viewpoint profile" on={out} set={swap}/>
  <Field name={'Message from '+(find(from)?.name||'contact')} type="textarea" value={draft.text} set={text=>patch({text})}/>
- <details><summary>Media, time and read state</summary><Field name="Attachment" items={opts(d.assets.filter(a=>a.status==='ready'))} value={draft.asset} set={asset=>patch({asset})}/>
- <Field type="datetime-local" name="Story time" value={draft.when} set={when=>patch({when})}/>
+ <Field type="datetime-local" step="1" name={'Story time · '+zone} value={draft.when} set={when=>patch({when})}/>
+ {invalid?<p role="alert">Enter a valid story time in {zone}.</p>:<small>{when===undefined?'Leave blank to use the current story clock.':'Story time stays selected for this chat until you clear it.'}</small>}
+ <details><summary>Media and read state</summary><Field name="Attachment" items={opts(d.assets.filter(a=>a.status==='ready'))} value={draft.asset} set={asset=>patch({asset})}/>
  <PostChoice rows={s.posts.filter(p=>!p.archived&&!p.hidden)} value={draft.ref} set={ref=>patch({ref})}/>
  <Toggle name="Already read" on={draft.read!==false} set={read=>patch({read})}/></details>
- <footer><button disabled={!from||!to} onClick={async()=>{if(await save({...draft,op:'message',viewer,author:from,to,at:draft.when?Date.parse(draft.when):Date.now(),history:true,read:draft.read!==false,silent:true}))set({})}}>Add to history</button>
- <button className="primary" disabled={!from||!to||find(to)?.bot||!draft.text||!!draft.ref||!!draft.asset} onClick={()=>queue(to,{author:from,type:'message',text:draft.text})}>Queue incoming message</button></footer>
+ <footer><button disabled={invalid||!from||!to} onClick={async()=>{if(await save({...draft,op:'message',viewer,author:from,to,at:when,history:true,read:draft.read!==false,silent:true}))set({when:draft.when})}}>Add to history</button>
+ <button className="primary" disabled={invalid||!from||!to||find(to)?.bot||!draft.text||!!draft.ref||!!draft.asset} onClick={()=>queue(to,{author:from,type:'message',text:draft.text,storyAt:when})}>Queue incoming message</button></footer>
  </section></div></>
 }

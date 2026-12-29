@@ -1,5 +1,6 @@
 import React,{useState,useEffect} from 'react'
 import {Field,Order,Toggle,opts} from './main.tsx'
+import {storyLabel} from './story-time.ts'
 import {media} from './client.ts'
 import {catalogue} from '../../packages/contracts/director.ts'
 import {needsPost,stories,needsText,schedule,batch,mainTypes} from '../../packages/contracts/queue.ts'
@@ -75,7 +76,7 @@ export function Queues({d,save,msg,selection,select,advanced}:any){
    }catch(e){msg(String(e))}
  }
  const command=command=>save({op:'queueControl',run:playing.id,command})
- const describe=r=><><b>{people.find(a=>a.id===r.author)?.username}</b> · {r.type} {r.text}</>
+ const describe=r=><><b>{people.find(a=>a.id===r.author)?.username}</b> · {r.type} {r.text} {r.storyAt!=null&&<small>{storyLabel(r.storyAt,d.state.settings.zone)}</small>}</>
  const status=d.playback
  return <>
  <div className="queueLayout">
@@ -92,6 +93,7 @@ export function Queues({d,save,msg,selection,select,advanced}:any){
  {row.type==='reply'&&!row.existing&&<Field name="Reply to" value={row.parent} set={parent=>set({...row,parent})} items={opts(d.state.comments.filter(c=>c.ref===row.post&&!c.parent&&!c.hidden).map(c=>({...c,label:c.text})))}/>}
  {needsText.includes(row.type)&&!row.existing&&<Field name="Content" value={row.text} set={text=>set({...row,text})}/>}
  {row.type.startsWith('group')&&<Field name="Group count" value={row.count||3} set={count=>set({...row,count})}/>}
+ {row.storyAt!=null&&<div>Message date · {storyLabel(row.storyAt,d.state.settings.zone)} {d.state.settings.zone} <button onClick={()=>set({...row,storyAt:undefined})}>Use playback time</button></div>}
  <details><summary>Advanced</summary>
  <Field name="Gap in seconds" value={row.gap} set={gap=>set({...row,gap})}/>
  <Toggle name="Apply contribution" on={row.contribute!==false} set={contribute=>set({...row,contribute})}/>

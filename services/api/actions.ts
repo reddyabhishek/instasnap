@@ -59,7 +59,15 @@ export async function apply(q:Query,p:Row,u:Row,b:Row,bytes?:Buffer):Promise<Row
     starters(p,u.id)
     materialize(p,[b.ref,...(Array.isArray(b.to)?b.to:[b.to])])
   }
-  if(admin&&op==='message'&&b.viewer)starters(p,b.viewer)
+  if(admin&&op==='message'&&b.viewer){
+    starters(p,b.viewer)
+    if(b.history&&b.seq==null&&b.at!=null){
+      // Successive lines at the same story time should stay in writing order.
+      b.seq=s.messages.reduce((next,m)=>m.at===b.at&&
+        ((m.author===b.author&&m.to===b.to)||(m.author===b.to&&m.to===b.author))
+        ?Math.max(next,(m.seq??0)+1):next,0)
+    }
+  }
   if(!admin&&r?.playback&&op==='edge'&&b.kind==='follow'){
     const n=s.alerts.find(n=>n.author===b.ref&&n.to===u.id&&n.nativeRun===r.playback&&['follow','mutual','accepted','suggested'].includes(n.type))
     if(n&&!s.edges.some(e=>e.kind==='follow'&&e.author===u.id&&e.ref===b.ref)){
